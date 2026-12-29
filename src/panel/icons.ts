@@ -1,0 +1,173 @@
+import { knownAgent } from './agents'
+import { LUCIDE } from './lucide-data'
+import { lettersFontScale, markColors } from './mark'
+import { DEFAULT_BADGE_COLOR } from '../repo-mark'
+import { embeddedIcon, type ProjectIcon } from '../types'
+
+// Panel icon name -> the Lucide component Orca imports for it. Shapes are generated into lucide-data.ts.
+const PANEL_ICONS = {
+  chevron: 'ChevronRight',
+  folder: 'Folder',
+  folderOpen: 'FolderOpen',
+  repo: 'Book',
+  branch: 'GitBranch',
+  home: 'House',
+  chevronDown: 'ChevronDown',
+  terminal: 'Terminal',
+  open: 'ExternalLink',
+  collapseAll: 'ChevronsDownUp',
+  expandAll: 'ChevronsUpDown',
+  more: 'Ellipsis',
+  back: 'ArrowLeft',
+  check: 'Check',
+  chat: 'MessageSquare',
+  search: 'Search',
+  filter: 'ListFilter',
+  squareTerminal: 'SquareTerminal',
+  enter: 'CornerDownLeft',
+  close: 'X',
+  settings: 'SlidersHorizontal',
+  add: 'Plus',
+  edit: 'Pencil',
+  permission: 'MessageCircleQuestion',
+  monitoring: 'Activity',
+  clock: 'Clock',
+  bell: 'Bell',
+  bellOff: 'BellOff',
+  trash: 'Trash2',
+  sort: 'ArrowUpDown',
+  arrowUp: 'ArrowUp',
+  arrowDown: 'ArrowDown',
+  reset: 'ListX',
+  star: 'Star',
+  eye: 'Eye',
+  'eye-off': 'EyeOff',
+  group: 'Folder',
+  folderPlus: 'FolderPlus',
+  folderInput: 'FolderInput',
+  folderOutput: 'FolderOutput',
+  folderX: 'FolderX'
+} as const
+
+export type IconName = keyof typeof PANEL_ICONS
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+/** A Lucide icon as an SVG node built from shapes, so no markup is parsed from strings. */
+function lucideSvg(name: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+  for (const [tag, attributes] of LUCIDE[name]) {
+    const shape = document.createElementNS(SVG_NS, tag)
+    for (const [key, value] of Object.entries(attributes)) shape.setAttribute(key, value)
+    svg.appendChild(shape)
+  }
+  return svg
+}
+
+export function icon(name: IconName): SVGSVGElement {
+  return lucideSvg(PANEL_ICONS[name])
+}
+
+// ---------------------------------------------------------------- agents
+
+// Aliases follow Orca's AgentIcon and agent-favicon-assets mappings.
+const aliases = new Map([['claude-agent-teams','claude'],['opencode2','opencode'],['qoder-cn','qoder'],['dsb','dsh']])
+
+export function brandId(agent: string): string | null {
+  if (typeof agent !== 'string') return null
+  const name = agent.trim().toLowerCase()
+  const key = aliases.get(name) ?? name
+  return knownAgent(key) ? key : null
+}
+
+// Draw plain text in a neutral square. No vendor artwork or remote image requests.
+export function agentIcon(agent: string, label: string): Element {
+  const id = brandId(agent)
+  const letter = document.createElementNS(SVG_NS, 'svg')
+  letter.setAttribute('viewBox', '0 0 14 14')
+  letter.setAttribute('class', 'agent-icon')
+  letter.setAttribute('aria-hidden', 'true')
+  if (id) letter.dataset.agentIcon = id
+  const box = document.createElementNS(SVG_NS, 'rect')
+  for (const [name, value] of Object.entries({ width: '14', height: '14', rx: '3', fill: 'currentColor', 'fill-opacity': '0.2' })) box.setAttribute(name, value)
+  const text = document.createElementNS(SVG_NS, 'text')
+  for (const [name, value] of Object.entries({ x: '7', y: '10.5', 'text-anchor': 'middle', 'font-size': '8.5', 'font-weight': '700', fill: 'currentColor' })) text.setAttribute(name, value)
+  text.textContent = id ? id.slice(0, 2).toUpperCase() : (Array.from(label || agent)[0]?.toUpperCase() ?? '?')
+  letter.append(box, text)
+  return letter
+}
+
+// ---------------------------------------------------------------- projects
+
+/** For a project without looks (none from the CLI yet, or an image that fails to load); a folder would look like a group row. */
+const DEFAULT_PROJECT_ICON = 'Box'
+/** `.project-badge` height in `style.ts`. */
+const BADGE_SIZE = 16
+
+function lucideIcon(name: string, color: string | undefined): SVGSVGElement {
+  // Orca falls back to its Folder for a name it does not know.
+  const svg = lucideSvg(name in LUCIDE ? name : 'Folder')
+  svg.setAttribute('class', 'project-icon')
+  if (color) svg.style.color = color
+  return svg
+}
+
+/** Tinted 16x16 rounded-square badge matching Orca 1.4.279's RepoBadgeLabel (16% bg / 8% default, 25% 0.5px inset ring). */
+function tintedBadge(color: string | undefined, child: Element): HTMLSpanElement {
+  const badge = document.createElement('span')
+  badge.className = 'project-badge'
+  const isDefault = !color || color.toLowerCase() === DEFAULT_BADGE_COLOR
+  const tint = isDefault ? 'var(--orca-foreground)' : color
+  badge.style.backgroundColor = `color-mix(in srgb, ${tint} ${isDefault ? 8 : 16}%, transparent)`
+  badge.style.boxShadow = `inset 0 0 0 0.5px color-mix(in srgb, ${tint} 25%, transparent)`
+  badge.appendChild(child)
+  return badge
+}
+
+/**
+ * A project's icon as Orca draws it: its own picture, monogram, emoji or Lucide shape, else the
+ * default box in the badge colour. Lucide, emoji and default icons sit inside Orca's tinted 16px
+ * rounded-square badge; a picture that cannot be loaded falls back to the default badge.
+ */
+export function projectIcon(chosen: ProjectIcon | undefined, color: string | undefined): Element {
+  if (chosen?.type === 'emoji') {
+    const emoji = document.createElement('span')
+    emoji.className = 'project-emoji'
+    emoji.textContent = chosen.emoji
+    return tintedBadge(color, emoji)
+  }
+  if (chosen?.type === 'letters') {
+    // Orca 1.4.304 `RepoIcon` letters: theme picked in CSS by the `dark` class on <html>.
+    const badge = document.createElement('span')
+    badge.className = 'project-badge project-letters'
+    for (const scheme of ['light', 'dark'] as const) {
+      const colors = markColors(color, scheme)
+      badge.style.setProperty(`--mark-bg-${scheme}`, colors.background)
+      badge.style.setProperty(`--mark-fg-${scheme}`, colors.foreground)
+    }
+    const text = chosen.text.slice(0, 2)
+    badge.style.fontSize = `${(lettersFontScale(text) * BADGE_SIZE).toFixed(2)}px`
+    badge.textContent = text
+    return badge
+  }
+  if (chosen?.type === 'image' && typeof chosen.src === 'string' && embeddedIcon(chosen.src)) {
+    const badge = document.createElement('span')
+    badge.className = 'project-badge'
+    const image = document.createElement('img')
+    image.className = 'project-image'
+    image.alt = ''
+    image.draggable = false
+    image.addEventListener('error', () => badge.replaceWith(tintedBadge(color, lucideIcon(DEFAULT_PROJECT_ICON, color))), { once: true })
+    image.src = chosen.src
+    badge.appendChild(image)
+    return badge
+  }
+  return tintedBadge(color, lucideIcon(chosen?.type === 'lucide' ? chosen.name : DEFAULT_PROJECT_ICON, color))
+}

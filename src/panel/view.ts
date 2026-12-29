@@ -1,0 +1,353 @@
+// Draws rows into the tree element. Text only ever goes in through textContent.
+import { isOpenable, isProjectFolder, type AgentText, type Attention } from '../types'
+import { longAge, shortAge } from './age'
+import { detailFor, type DetailMode, type FolderMark, type GuideMode } from './display'
+import { classifyDraggable } from './drag-drop'
+import { FAVORITES_SECTION_KEY, canonicalKey } from './favorites'
+import { groupPaint } from './group-color'
+import { HIDDEN_SECTION_KEY, isHiddenCopy } from './hidden'
+import { icon, projectIcon } from './icons'
+import { rowLayout } from './layout'
+import { latestActiveAt, rowDescription, type Row } from './rows'
+import { setRichTip, setTip } from './tooltip'
+
+import { t, language } from './i18n'
+import type { SessionView } from './session-view'
+
+export type ViewState = {
+  sessions?: SessionView
+  /** The row whose menu is open, kept marked while the menu covers the tree. */
+  menuKey: string | null
+  /** What follows a row's name, and what the agents say, which it may come from. */
+  detailMode: DetailMode
+  /** What marks a folder: its arrow, its icon, both or neither. A hidden mark leaves no cell, so the name moves left. */
+  folderMark: FolderMark
+  /** Vertical lines through the indent of each ancestor level. */
+  guides: GuideMode
+  /** `Group by: None`: the list is flat, so its first level gets room for the status mark. */
+  flat: boolean
+  /** The age at the right of a workspace row (`Display options`, `Time`). */
+  showTime: boolean
+  /** True in `Sort by: Manual` when no filter is active: project rows can be dragged within their container. */
+  draggable: boolean
+  /** Canonical keys of favorited projects and worktrees. */
+  favorites: ReadonlySet<string>
+  /** True when no filter is active: items inside the Favorites section can be reordered by drag-and-drop. */
+  favoritesDraggable: boolean
+  /** True when no filter is active: projects can be dragged to/from the Hidden section. */
+  hiddenDraggable: boolean
+  /** True when Group by is None and no filter is active: projects can be dragged into/out of groups. */
+  groupsDraggable?: boolean
+  titles: ReadonlyMap<string, AgentText>
+}
+
+function glyphName(row: Row): 'folder' | 'folderOpen' | 'group' | 'repo' | 'branch' | 'home' {
+  if (row.node.kind === 'group') return row.node.userGroup ? 'group' : row.expanded ? 'folderOpen' : 'folder'
+  if (row.node.primary) return 'home'
+  return row.node.linked ? 'branch' : 'repo'
+}
+
+function buildRowTooltip(row: Row, state: ViewState): HTMLElement {
+  const { node } = row
+  const card = document.createElement('div')
+  card.className = 'tip-card'
+  if (node.kind !== 'workspace') return card
+
+  const head = document.createElement('div')
+  head.className = 'tip-head'
+  const glyph = document.createElement('span')
+  glyph.className = 'glyph'
+  glyph.appendChild(!node.linked || node.projectLabel !== undefined ? projectIcon(node.icon, node.color) : icon(glyphName(row)))
+  const name = document.createElement('span')
+  name.className = 'tip-name'
+  name.textContent = node.label
+  head.append(glyph, name)
+  card.appendChild(head)
+
+  const text = state.titles.get(node.workspaceId)
+  const summary = state.sessions?.summary(node.workspaceId)
+  if (node.detail || summary) {
+    const meta = document.createElement('div')
+    meta.className = 'tip-meta'
+    if (node.detail) {
+      const branch = document.createElement('span')
+      branch.className = 'tip-branch'
+      branch.appendChild(icon('branch'))
+      const branchText = document.createElement('span')
+      branchText.className = 'tip-branch-name'
+      branchText.textContent = node.detail
+      branch.appendChild(branchText)
+      meta.appendChild(branch)
+    }
+    if (node.detail && summary) {
+      const sep = document.createElement('span')
+      sep.className = 'tip-dot'
+      sep.textContent = '·'
+      meta.appendChild(sep)
+    }
+    if (summary) {
+      const tabs = document.createElement('span')
+      tabs.className = 'tip-tabs'
+      tabs.textContent = summary
+      meta.appendChild(tabs)
+    }
+    card.appendChild(meta)
+  }
+
+  if (node.projectLabel) {
+    const project = document.createElement('div')
+    project.className = 'tip-folder'
+    project.textContent = node.projectLabel
+    card.appendChild(project)
+  }
+
+  if (node.folder) {
+    const folder = document.createElement('div')
+    folder.className = 'tip-folder'
+    folder.textContent = node.folder
+    card.appendChild(folder)
+  }
+
+  if (text?.message) {
+    const sep = document.createElement('div')
+    sep.className = 'tip-sep'
+    card.appendChild(sep)
+    if (text.title) {
+      const title = document.createElement('div')
+      title.className = 'tip-title'
+      title.textContent = text.title
+      card.appendChild(title)
+    }
+    const message = document.createElement('div')
+    message.className = 'tip-message'
+    message.textContent = text.message
+    card.appendChild(message)
+    if (text.messageAt) {
+      const time = document.createElement('div')
+      time.className = 'tip-time'
+      time.textContent = longAge(text.messageAt, Date.now())
+      card.appendChild(time)
+    }
+  }
+
+  return card
+}
+
+function renderRow(row: Row, index: number, state: ViewState, idPrefix: string): HTMLElement {
+  const { node } = row
+  const el = document.createElement('div')
+  el.className = `row ${node.kind}`
+  el.id = `${idPrefix}-${index}`
+  el.dataset.key = node.key
+  el.dataset.container = row.parentKey ?? ''
+  const isUserGroup = node.kind === 'group' && Boolean(node.userGroup)
+  if (isUserGroup) {
+    el.classList.add('user-group')
+    el.dataset.userGroup = 'true'
+  }
+  const dragMeta = classifyDraggable(node, row.depth, {
+    manualReorder: state.draggable,
+    favoritesEnabled: state.favoritesDraggable,
+    hiddenEnabled: state.hiddenDraggable,
+    groupsEnabled: state.groupsDraggable
+  })
+  if (dragMeta) {
+    el.draggable = true
+    el.dataset.draggable = 'true'
+    el.dataset.dragSection = dragMeta.section
+    el.dataset.dragProject = dragMeta.isProject ? 'true' : 'false'
+    el.dataset.dragGroup = dragMeta.isGroup ? 'true' : 'false'
+    el.dataset.canReorder = dragMeta.canReorder ? 'true' : 'false'
+    el.dataset.canFavorite = dragMeta.canFavorite ? 'true' : 'false'
+    el.dataset.container =
+      dragMeta.section === 'favorites'
+        ? FAVORITES_SECTION_KEY
+        : dragMeta.section === 'hidden'
+          ? HIDDEN_SECTION_KEY
+          : (row.parentKey ?? '')
+  }
+  el.setAttribute('role', 'treeitem')
+  el.setAttribute('aria-level', String(row.depth + 1))
+  el.setAttribute('aria-selected', 'false')
+  if (row.expandable) el.setAttribute('aria-expanded', String(row.expanded))
+  if (isOpenable(node)) el.dataset.workspaceId = node.workspaceId
+  if (node.key === state.menuKey) el.classList.add('menu-target')
+  if (row.attention === 'unread') el.classList.add('unread')
+  const layout = rowLayout(row.depth, state.flat)
+  el.style.paddingLeft = `${layout.pad}px`
+  el.style.setProperty('--row-pad', `${layout.pad}px`)
+  if (state.guides !== 'none') {
+    // One line per ancestor level, centred under that ancestor's first mark; rows touch, so the lines join up.
+    for (const left of layout.guides) {
+      const guide = document.createElement('span')
+      guide.className = `guide ${state.guides}`
+      guide.style.left = `${left}px`
+      el.appendChild(guide)
+    }
+  }
+  const description = rowDescription(row)
+  if (isOpenable(node)) setRichTip(el, () => buildRowTooltip(row, state))
+  else setTip(el, description)
+  el.setAttribute('aria-label', description)
+
+  const twistie = document.createElement('span')
+  twistie.className = row.expandable ? `twistie${row.expanded ? ' open' : ''}` : 'twistie'
+  const isFolder = node.kind === 'group' && !isUserGroup
+  const showArrow = !isFolder || state.folderMark === 'arrows' || state.folderMark === 'both'
+  const showGlyph = !isFolder || state.folderMark === 'icons' || state.folderMark === 'both'
+  if (row.expandable && showArrow) twistie.appendChild(icon('chevron'))
+  const glyph = document.createElement('span')
+  glyph.className = 'glyph'
+  glyph.appendChild(node.kind === 'workspace' && (!node.linked || node.projectLabel !== undefined) ? projectIcon(node.icon, node.color) : icon(glyphName(row)))
+  const label = document.createElement('span')
+  label.className = 'label'
+  label.textContent = node.label
+  // Inline on the glyph and label themselves, so the drag chip, which clones both, keeps the colour.
+  const paint = isUserGroup && node.kind === 'group' ? groupPaint(node.color) : null
+  if (paint) {
+    glyph.style.color = paint.icon
+    label.classList.add('group-colored')
+    label.style.setProperty('--group-name-light', paint.nameLight)
+    label.style.setProperty('--group-name-dark', paint.nameDark)
+  }
+  if (node.kind === 'group' && node.section) {
+    el.classList.add('section')
+    // A status section reads `title count chevron`; it has no folder mark and no status of its own.
+    const count = document.createElement('span')
+    count.className = 'section-count'
+    count.textContent = String(node.children.length)
+    const chevron = document.createElement('span')
+    chevron.className = 'worktrees-mark'
+    chevron.appendChild(icon(row.expanded ? 'chevronDown' : 'chevron'))
+    const rest = document.createElement('span')
+    rest.className = 'spacer'
+    el.append(label, count, chevron, rest)
+    return el
+  }
+  // The status (a workspace's own, or what a folded row sums up) sits in the indent left of the row's first mark,
+  // out of the layout, so no row's text moves for it.
+  if (row.attention !== 'none') {
+    const status = document.createElement('span')
+    status.className = 'status'
+    status.style.left = `${layout.status.left}px`
+    status.style.width = `${layout.status.width}px`
+    status.appendChild(createStatusMark(row.attention))
+    el.appendChild(status)
+  }
+  // A folder drops the cells it does not show; a user group and a workspace never have an arrow cell.
+  el.append(...(isFolder && showArrow ? [twistie] : []), ...(showGlyph ? [glyph] : []))
+  if (isOpenable(node)) {
+    // Baseline-align name and detail together while the row itself stays vertically centred on its icon.
+    const text = document.createElement('span')
+    text.className = 'row-text'
+    text.appendChild(label)
+    const baseDetail = detailFor(node, state.detailMode, state.titles)
+    const detailText = node.projectLabel ? (baseDetail ? `${node.projectLabel} · ${baseDetail}` : node.projectLabel) : baseDetail
+    if (detailText) {
+      const detail = document.createElement('span')
+      detail.className = 'detail'
+      detail.textContent = detailText
+      text.appendChild(detail)
+    } else {
+      const spacer = document.createElement('span')
+      spacer.className = 'spacer'
+      text.appendChild(spacer)
+    }
+    el.appendChild(text)
+  } else {
+    el.appendChild(label)
+    // A project with worktrees or a user group says so right after its name: a chevron down when open, right when folded.
+    if ((isProjectFolder(node) && row.expandable) || isUserGroup) {
+      const mark = document.createElement('span')
+      mark.className = 'worktrees-mark'
+      mark.appendChild(icon(row.expanded ? 'chevronDown' : 'chevron'))
+      el.appendChild(mark)
+    }
+    const spacer = document.createElement('span')
+    spacer.className = 'spacer'
+    el.appendChild(spacer)
+  }
+
+  if (node.kind !== 'workspace' && !isUserGroup) return el
+  const slot = document.createElement('span')
+  slot.className = 'slot'
+  if (!isHiddenCopy(node.key)) {
+    const isFav = state.favorites.has(canonicalKey(node.key))
+    const fav = document.createElement('button')
+    fav.type = 'button'
+    fav.className = isFav ? 'tool fav active' : 'tool fav'
+    const favLabel = isFav ? t('Remove from Favorites') : t('Add to Favorites')
+    const target = node.kind === 'group' ? '项目分组' : node.linked ? '工作树' : '项目'
+    const kind = language() === 'zh' ? target : node.kind === 'group' ? 'project group' : node.linked ? 'worktree' : 'project'
+    setTip(fav, t(isFav ? '取消收藏{0}' : '收藏{0}', kind) + ' · ' + node.label)
+    fav.setAttribute('aria-label', favLabel)
+    fav.tabIndex = -1
+    fav.appendChild(icon('star'))
+    slot.append(fav)
+  }
+  const more = document.createElement('button')
+  more.type = 'button'
+  more.className = 'tool more'
+  setTip(more, t('More actions'))
+  more.setAttribute('aria-label', t('More actions'))
+  more.tabIndex = -1
+  more.appendChild(icon('more'))
+  slot.append(more)
+  el.appendChild(slot)
+  const activeAt = isUserGroup ? latestActiveAt(node) : isOpenable(node) ? node.activeAt : undefined
+  if (state.showTime && activeAt) {
+    const age = document.createElement('span')
+    age.className = 'age'
+    age.dataset.at = String(activeAt)
+    age.textContent = shortAge(activeAt, Date.now())
+    slot.appendChild(age)
+  }
+  return el
+}
+
+/** Re-reads the clock for every shown age without rebuilding rows, so a row under the pointer keeps its hover. */
+export function refreshAges(container: HTMLElement, now = Date.now()): void {
+  for (const age of container.querySelectorAll<HTMLElement>('.age')) {
+    const text = shortAge(Number(age.dataset.at), now)
+    if (age.textContent !== text) age.textContent = text
+  }
+}
+
+/** Builds the attention indicator (icon or dot) used on project/workspace rows and collapsed section headers. */
+export function createStatusMark(attention: Attention): Element {
+  if (attention === 'failed' || attention === 'interrupted' || attention === 'unconfirmed') {
+    const mark = icon(attention === 'unconfirmed' ? 'permission' : 'close')
+    mark.classList.add('outcome-mark', attention)
+    return mark
+  }
+  if (attention === 'permission') {
+    const mark = icon('permission')
+    mark.classList.add('permission-mark')
+    return mark
+  }
+  if (attention === 'monitoring') {
+    const pulse = icon('monitoring')
+    pulse.classList.add('monitoring-mark')
+    return pulse
+  }
+  const dot = document.createElement('span')
+  dot.className = `dot ${attention}`
+  return dot
+}
+
+export function renderRows(container: HTMLElement, rows: readonly Row[], state: ViewState, idPrefix = 'row'): void {
+  const elements = rows.map((row, index) => renderRow(row, index, state, idPrefix))
+  const content = document.createDocumentFragment()
+  content.append(...elements)
+  rows.forEach((row, i) => {
+    if (row.node.kind === 'workspace') state.sessions?.decorate(row, elements[i], state.flat, row.node)
+  })
+  container.replaceChildren(content)
+}
+
+export function renderMessage(container: HTMLElement, text: string, isError = false): void {
+  const message = document.createElement('div')
+  message.className = isError ? 'message error' : 'message'
+  message.textContent = text
+  container.replaceChildren(message)
+}

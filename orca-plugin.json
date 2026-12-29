@@ -1,0 +1,94 @@
+{
+  "manifestVersion": 2,
+  "id": "workspace-explorer",
+  "name": "Workspace Explorer",
+  "version": "0.5.16",
+  "description": "Explore worktrees and bots, organize favorites in folders, and filter chats by source and status in customizable rows of tabs.",
+  "author": {
+    "name": "Workspace Explorer contributors"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/qbosen/orca-workspace-explorer",
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/cover.jpg",
+    "alt": "Workspace Explorer showing the project tree and recent conversations in Orca"
+  },
+  "screenshots": [
+    {
+      "path": "images/screenshot-dark-1.jpg",
+      "alt": "Bot folders, groups and projects above two rows of chat filters in dark mode",
+      "caption": "Projects and recent conversations",
+      "theme": "dark"
+    },
+    {
+      "path": "images/screenshot-dark-2.jpg",
+      "alt": "Two tab groups, a split terminal and a nested agent above recent conversations in dark mode",
+      "caption": "Inspect a split workspace",
+      "theme": "dark"
+    },
+    {
+      "path": "images/screenshot-light-1.jpg",
+      "alt": "Bot folders, groups and projects above two rows of chat filters in light mode",
+      "caption": "Projects and recent conversations",
+      "theme": "light"
+    },
+    {
+      "path": "images/screenshot-light-2.jpg",
+      "alt": "Two tab groups, a split terminal and a nested agent above recent conversations in light mode",
+      "caption": "Inspect a split workspace",
+      "theme": "light"
+    },
+    {
+      "path": "images/screenshot-dark-3.jpg",
+      "alt": "Nested favorite folders with a project, bot, group and Floating conversation in dark mode",
+      "caption": "Organize favorites in custom folders",
+      "theme": "dark"
+    },
+    {
+      "path": "images/screenshot-light-3.jpg",
+      "alt": "Nested favorite folders with a project, bot, group and Floating conversation in light mode",
+      "caption": "Organize favorites in custom folders",
+      "theme": "light"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.321"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "workspace-explorer",
+        "title": "Workspace Explorer",
+        "icon": {
+          "path": "M3 4a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v2H3z M3 11h10v7H9l-5 4v-4a1 1 0 0 1-1-1z M14 15.5L23 11l-4.5 10-1-4.5z",
+          "viewBox": "0 0 24 24",
+          "mode": "fill"
+        },
+        "entry": "src/panel/index.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "terminal:send"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "storage:own"
+    }
+  ]
+}

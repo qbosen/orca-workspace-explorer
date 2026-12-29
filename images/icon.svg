@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Workspace Explorer">
+  <rect width="256" height="256" rx="58" fill="#0b3836"/>
+  <g transform="translate(14 26) scale(8.9)">
+    <path fill="#f7f5e8" d="M3 4a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v2H3z"/>
+    <path fill="#6ce7bd" d="M3 11h10v7H9l-5 4v-4a1 1 0 0 1-1-1z"/>
+    <path fill="#fbce73" d="M14 15.5L23 11l-4.5 10-1-4.5z"/>
+  </g>
+</svg>

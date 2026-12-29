@@ -1,0 +1,261 @@
+// Flattens the tree into the rows the panel draws and moves a selection through them.
+// Pure: no DOM, so the rules are testable in Node.
+import { t } from './i18n'
+import { FAVORITES_SECTION_KEY } from './favorites'
+import { ATTENTION_LEVELS, type Attention, type TreeNode, type WorkspaceNode } from '../types'
+
+export const MAIN_SECTIONS = { bots: 'section:bots', rooms: 'section:rooms', projects: 'section:projects' } as const
+
+function mainSections(favoritesInMain: boolean) {
+  const keys = Object.values(MAIN_SECTIONS)
+  return favoritesInMain ? [FAVORITES_SECTION_KEY, ...keys] : keys
+}
+
+export function mainSectionsCollapsed(collapsed: ReadonlySet<string>, favoritesInMain = false): boolean {
+  return mainSections(favoritesInMain).every(key => collapsed.has(key))
+}
+
+/** Fold only visible sections. Keep nested folder state and the lower pane independent. */
+export function toggleMainSections(collapsed: ReadonlySet<string>, favoritesInMain = false): Set<string> {
+  const next = new Set(collapsed)
+  const expand = mainSectionsCollapsed(collapsed, favoritesInMain)
+  for (const key of mainSections(favoritesInMain)) {
+    if (expand) next.delete(key)
+    else next.add(key)
+  }
+  return next
+}
+
+export type Row = {
+  node: TreeNode
+  depth: number
+  parentKey: string | null
+  expandable: boolean
+  expanded: boolean
+  /** The node's own status, or the strongest one below it while the node is folded shut. */
+  attention: Attention
+}
+
+function stronger(a: Attention, b: Attention): Attention {
+  return ATTENTION_LEVELS.indexOf(a) >= ATTENTION_LEVELS.indexOf(b) ? a : b
+}
+
+export function strongestBelow(node: TreeNode): Attention {
+  let result: Attention = node.kind === 'workspace' ? node.attention : 'none'
+  for (const child of node.children) result = stronger(result, strongestBelow(child))
+  return result
+}
+
+/** Latest `activeAt` timestamp across a node and all of its descendants, or `undefined` when none is recorded. */
+export function latestActiveAt(node: TreeNode): number | undefined {
+  let latest = node.kind === 'workspace' ? node.activeAt : undefined
+  for (const child of node.children) {
+    const childAt = latestActiveAt(child)
+    if (childAt !== undefined && (latest === undefined || childAt > latest)) latest = childAt
+  }
+  return latest
+}
+
+function ownText(node: TreeNode): string {
+  if (node.kind !== 'workspace') return node.label
+  const parts = [node.label]
+  if (node.projectLabel) parts.push(node.projectLabel)
+  if (node.detail) parts.push(node.detail)
+  return parts.join(' ')
+}
+
+/**
+ * Keeps a node that matches, or has a match below it; a matching node keeps everything under it.
+ * A status section never matches by its title ("work" must not pull in the whole `Working` section).
+ */
+type ExtraMatch = (node: TreeNode, needle: string) => boolean
+
+export function filterNodes(nodes: readonly TreeNode[], needle: string, extra?: ExtraMatch): TreeNode[] {
+  const kept: TreeNode[] = []
+  for (const node of nodes) {
+    const isSection = node.kind === 'group' && node.section
+    if (!isSection && (ownText(node).toLowerCase().includes(needle) || extra?.(node, needle))) {
+      kept.push(node)
+      continue
+    }
+    const children = filterNodes(node.children, needle, extra)
+    if (children.length > 0) kept.push({ ...node, children })
+  }
+  return kept
+}
+
+export function containerKeys(nodes: readonly TreeNode[]): string[] {
+  return nodes.flatMap((node) => node.kind === 'group' && node.children.length ? [node.key, ...containerKeys(node.children)] : [])
+}
+
+/** Project branches have their own keys. Include hidden and favorite copies only when supplied. */
+export function worktreeKeys(nodes: readonly TreeNode[]): string[] {
+  return nodes.flatMap((node) => node.kind === 'group' ? worktreeKeys(node.children) : node.children.length ? [node.key] : [])
+}
+
+/** True when there is something to fold and every folder is folded: the toolbar then offers "expand". */
+export function allCollapsed(nodes: readonly TreeNode[], collapsed: ReadonlySet<string>): boolean {
+  const keys = containerKeys(nodes)
+  return keys.length > 0 && keys.every((key) => collapsed.has(key))
+}
+
+/** Expands or collapses only `nodes`, keeping collapsed keys from other sections (such as Favorites) intact. */
+export function toggleAllCollapsed(nodes: readonly TreeNode[], collapsed: ReadonlySet<string>): Set<string> {
+  const keys = containerKeys(nodes)
+  const next = new Set(collapsed)
+  if (allCollapsed(nodes, collapsed)) {
+    for (const key of keys) next.delete(key)
+  } else {
+    for (const key of keys) next.add(key)
+  }
+  return next
+}
+
+/** While a filter is set every folder opens, so no match hides behind a collapsed one. */
+export function visibleRows(nodes: readonly TreeNode[], collapsed: ReadonlySet<string>, filter: string, extra?: ExtraMatch, inlineChildren = true): Row[] {
+  const needle = filter.trim().toLowerCase()
+  const roots = needle ? filterNodes(nodes, needle, extra) : nodes
+  const rows: Row[] = []
+  const walk = (level: readonly TreeNode[], depth: number, parentKey: string | null): void => {
+    for (const node of level) {
+      const expandable = node.children.length > 0 && (inlineChildren || node.kind === 'group')
+      const expanded = expandable && (needle !== '' || !collapsed.has(node.key))
+      const own: Attention = node.kind === 'workspace' ? node.attention : 'none'
+      const attention = node.children.length && !expanded ? strongestBelow(node) : own
+      rows.push({ node, depth, parentKey, expandable, expanded, attention })
+      if (expanded) walk(node.children, depth + 1, node.key)
+    }
+  }
+  walk(roots, 0, null)
+  return rows
+}
+
+function attentionWords(attention: Attention): string | null {
+  switch (attention) {
+    case 'none':
+      return null
+    case 'failed':
+      return t('Agent failed')
+    case 'interrupted':
+      return t('Agent interrupted')
+    case 'unconfirmed':
+      return t('Outcome unconfirmed')
+    case 'monitoring':
+      return t('Monitoring background tasks')
+    case 'working':
+      return t('Agent working')
+    case 'unread':
+      return t('Unread')
+    case 'permission':
+      return t('Waiting for permission')
+    default: {
+      const unreachable: never = attention
+      return String(unreachable)
+    }
+  }
+}
+
+/** What a row's tooltip and accessible name say: its label, branch and status, so the dot's colour is not the only sign. */
+export function rowDescription(row: Row): string {
+  const { node } = row
+  const parts = [node.kind === 'workspace' && node.detail ? `${node.label} · ${node.detail}` : node.label]
+  if (node.kind === 'workspace' && node.folder) parts.push(node.folder)
+  const status = attentionWords(row.attention)
+  if (status) parts.push(node.kind === 'group' ? t('{0} inside',status) : status)
+  return parts.join(' · ')
+}
+
+/** Keys of the folders above a node, for revealing it. */
+export function pathTo(nodes: readonly TreeNode[], predicate: (node: TreeNode) => boolean): string[] | null {
+  for (const node of nodes) {
+    if (predicate(node)) return []
+    const below = pathTo(node.children, predicate)
+    if (below) return [node.key, ...below]
+  }
+  return null
+}
+
+export type NavKey = 'up' | 'down' | 'left' | 'right' | 'home' | 'end'
+export type NavResult = { selectedKey: string | null; toggle?: { key: string; expanded: boolean } }
+
+export function navigate(rows: readonly Row[], selectedKey: string | null, key: NavKey): NavResult {
+  if (rows.length === 0) return { selectedKey: null }
+  const index = rows.findIndex((row) => row.node.key === selectedKey)
+  const row = index >= 0 ? rows[index] : undefined
+  const select = (target: number): NavResult => ({ selectedKey: rows[Math.max(0, Math.min(rows.length - 1, target))].node.key })
+  switch (key) {
+    case 'up':
+      return select(index < 0 ? 0 : index - 1)
+    case 'down':
+      return select(index + 1)
+    case 'home':
+      return select(0)
+    case 'end':
+      return select(rows.length - 1)
+    case 'left':
+      if (!row) return select(0)
+      if (row.expanded) return { selectedKey, toggle: { key: row.node.key, expanded: false } }
+      return { selectedKey: row.parentKey ?? selectedKey }
+    case 'right':
+      if (!row) return select(0)
+      if (row.expandable && !row.expanded) return { selectedKey, toggle: { key: row.node.key, expanded: true } }
+      return row.expanded ? select(index + 1) : { selectedKey }
+    default: {
+      const unreachable: never = key
+      return { selectedKey: String(unreachable) }
+    }
+  }
+}
+
+/**
+ * Whether a workspace row offers `Edit Details…`. A rename shows only on a row that draws the workspace's own name:
+ * a project row and the `primary` child draw the project's name instead.
+ */
+export function canRename(node: WorkspaceNode): boolean {
+  return node.linked && !node.primary
+}
+
+/** Every project (a main checkout, not a linked worktree), in tree order. */
+export function projectsOf(nodes: readonly TreeNode[]): WorkspaceNode[] {
+  const found: WorkspaceNode[] = []
+  for (const node of nodes) {
+    if (node.kind === 'workspace' && !node.linked) found.push(node)
+    else found.push(...projectsOf(node.children))
+  }
+  return found
+}
+
+/** The project a workspace belongs to: itself when it is a main checkout, else the project above it. */
+export function projectOf(nodes: readonly TreeNode[], workspaceId: string | null): WorkspaceNode | null {
+  if (!workspaceId) return null
+  return projectsOf(nodes).find((project) => project.workspaceId === workspaceId || hasWorkspace(project.children, workspaceId)) ?? null
+}
+
+function hasWorkspace(nodes: readonly TreeNode[], workspaceId: string): boolean {
+  return nodes.some((node) => (node.kind === 'workspace' && node.workspaceId === workspaceId) || hasWorkspace(node.children, workspaceId))
+}
+
+type Look = Pick<WorkspaceNode, 'icon' | 'color'>
+
+/** Gives the workspaces of a tree that came without icons and colours the ones they had in an earlier tree. In place. */
+export function keepLooks(nodes: TreeNode[], earlier: readonly TreeNode[]): void {
+  const looks = new Map<string, Look>()
+  const collect = (list: readonly TreeNode[]): void => {
+    for (const node of list) {
+      if (node.kind === 'workspace' && (node.icon || node.color)) looks.set(node.key, { icon: node.icon, color: node.color })
+      collect(node.children)
+    }
+  }
+  const apply = (list: TreeNode[]): void => {
+    for (const node of list) {
+      const look = node.kind === 'workspace' ? looks.get(node.key) : undefined
+      if (node.kind === 'workspace' && look) {
+        if (look.icon) node.icon = look.icon
+        if (look.color) node.color = look.color
+      }
+      apply(node.children)
+    }
+  }
+  collect(earlier)
+  apply(nodes)
+}

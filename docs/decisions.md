@@ -1,0 +1,38 @@
+# Decisions, rejected options, open items
+
+## Decisions
+
+- Workspace Explorer builds on [Project Explorer](upstream.md). It retains the project tree and right-click actions. The following dated notes include the upstream author's original design observations.
+- The menu lives in the right-sidebar HTML panel because the platform has no hook in the left list (see `platform.md`).
+- Folder layout: the first folder under `~` is the root (`~/Space`), then every folder down to the project; a project outside `~` hangs off its parent folder. Folders first, then projects, via `Intl.Collator`. Attention precedence: permission > unread > working.
+- Launch through the `orca` CLI so model, effort, prompt and surface fit in one call.
+- Menu fidelity to Orca beats extra features: the flyout has no refresh button and no workspace subtitle, because Orca's has neither. Background refresh keeps lists fresh. One exception, when the flyout covers the menu: no hover-open and a back arrow (see `menu.md`, 2026-11-17).
+- Row states, the project-with-worktrees row, full row rebuilds and error lifetime are in `tree.md`.
+
+## Rejected
+
+- Hook or settings hack to choose model and effort: unnecessary, `orca agent launch` takes them.
+- Remote favicons (Google): no network inside a plugin.
+- Fast toggle: no CLI flag.
+- Calling Orca's `project.setHidden` for hiding projects (2026-12-04): rejected in favour of plugin-local `hidden:v1` storage (`src/panel/hidden.ts`) so the manifest needs no extra permission and Orca's own sidebar is untouched.
+- User-made project groups (2026-12-09):
+  - Folder icon for groups: initially rejected in favour of Lucide `LayoutGrid`, reversed at the user's request on 2026-12-10 (groups use Lucide `Folder`).
+  - Creating a group by dropping a project onto another project: initially rejected, reversed at the user's request on 2026-12-10 (middle band of an ungrouped project row in `Projects`, `Group by: None`, opens the `New group` name field).
+  - Showing groups in `Folder` and `Status` modes: rejected; in `Projects`, groups appear only in `Group by: None` so they do not conflict with folder hierarchy or status sections (favorited and hidden groups still apply in every mode).
+
+## Not verified
+
+
+- Dark theme of the panel: checked live 2026-11-17 for the filter ring, `×`, the menu and the panel colour (see `platform.md`). Not checked there: row hover (the pointer did not reach the panel in that session), the unread dot's blue, the back arrow.
+- Launching Claude, Codex, OpenCode and Cursor from the menu on the live panel (Pi is verified).
+- Which surface Orca treats as default for each agent; the plugin draws chat as primary.
+
+## Project menu (2026-11-17)
+
+- Right-click or `…` on a project (a main checkout, `linked: false`) shows two items, New tab and New workspace. A folder row has no menu.
+  - A linked worktree row shows New tab only (user request, 2026-11-17). New tab opens the workspace menu for it (checked live by the user, 2026-11-18).
+  - New tab on a project replaces the project menu with the workspace menu of the main checkout (same point). New workspace shows that checkout (`workspace.open`) and then sends Orca's create-worktree shortcut (see `platform.md`).
+  - `Edit Details…` (2026-11-18, user request): on a linked worktree row (not the `primary` child), below a separator. A name field that calls `workspace.rename` (max 200 characters, one line, see `host-api.md`) and reloads the tree. Not checked on the live panel.
+  - Only the name: Orca's own dialog also edits comment and links, which exist only in the CLI (`orca worktree set`); not added. Project rows and the primary child draw the project's name, not the workspace's, so a rename would not show there and they get no item.
+- Orca's window starts on the shown project (checked by the user, 2026-11-17), so the `workspace.open` step is how the project is passed in; there is no API for it.
+- Accepted: the worker sends the shortcut right after `workspace.open` without waiting for Orca to switch. A race (window on the previous project) was not seen; add a short wait or a poll of the active workspace only if it shows up, e.g. on a cold start. If the shortcut step fails, the switch to the project's workspace stays; the panel shows the error.
