@@ -38,6 +38,22 @@ test('each redirect is validated and credentials are omitted', async () => {
   assert.equal(seen.length, 2)
 })
 
+test('opt-out stops downloads before the first request and again at redirects', async () => {
+  let allowed = false
+  let calls = 0
+  const read: typeof fetch = async () => {
+    calls++
+    allowed = false
+    return new Response(null, { status: 302, headers: { location: avatar } })
+  }
+  const check = async () => allowed
+  assert.equal(await downloadIcon(avatar, read, check), null)
+  assert.equal(calls, 0)
+  allowed = true
+  assert.equal(await downloadIcon(avatar, read, check), null)
+  assert.equal(calls, 1)
+})
+
 test('icon stream is cancelled at the byte cap and unsupported content is discarded', async () => {
   let stopped = false
   const body = new ReadableStream<Uint8Array>({

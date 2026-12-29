@@ -69,8 +69,7 @@ const zh: Record<string, string> = {
   Recent: '最近活跃',
   最近活动: '最近活跃',
   原生分组: '默认顺序',
-  'Floating 原生定位未启用。': '浮动对话定位未开启。',
-  'Floating 标签已变更，请刷新后重试。': '浮动对话标签已变更，请刷新后重试。',
+
   'Orca 未确认 Bot 标签获得焦点': 'Orca 未确认机器人标签获得焦点',
   'Orca 未返回对应的 Bot 对话': 'Orca 未返回对应的机器人对话',
   '配对主机 Bot 清单不可用': '无法读取配对主机的机器人列表',
@@ -291,9 +290,7 @@ const en: Record<string, string> = {
   '显示所有{0}的对话。': 'Show chats that are {0}.',
   '显示来自{0}的所有对话。': 'Show all chats from {0}.',
   '在{0}中，显示{1}的对话。': 'Show chats from {0} that are {1}.',
-  '浮动对话定位': 'Open floating chats',
-  'Orca 的插件接口暂时无法直接打开浮动面板。开启后，插件会通过 macOS 辅助功能模拟点击 Threads 中的对应对话，可能将其标为已读。':
-    'Orca’s plugin API can’t open the floating pane directly. When enabled, the plugin uses macOS Accessibility to click the matching chat in Threads. This may mark it as read.',
+
   '开启后，收藏显示在机器人上方。关闭后，收藏单独显示在一个页签中。':
     'Show favorites above Bots. Turn this off to give Favorites its own tab.',
   '选择可在主面板展开的内容。点击数量也能在下方查看详情。':
@@ -311,11 +308,9 @@ const en: Record<string, string> = {
   加载外部项目图标: 'Load external project icons',
   '从 GitHub 加载头像，从 Google 加载网站图标。请求可能包含仓库所有者名称或网站域名。':
     'Allow GitHub avatars and Google favicons. Requests may disclose repository owners or site domains.',
-  '启用浮动对话定位？': 'Allow the plugin to open floating chats?',
-  '仅限 macOS。定位时，插件通过本机 Orca 辅助功能读取窗口控件（可能含聊天文本），并点选匹配的 Threads 对话。Orca 可能展开面板并标为已读。插件不截图、不保存窗口文本。可在对话设置中关闭。':
-    'On macOS, the plugin reads Orca window controls through Accessibility. These may include chat text. It clicks the matching Threads entry. Orca may open the pane and mark the chat read. The plugin takes no screenshots and saves no window text. You can turn this off in Chat settings.',
+
   取消: 'Cancel',
-  启用并定位: 'Enable and open',
+
   启用: 'Enable',
   运行中: 'Running',
   等待: 'Waiting',
@@ -401,37 +396,41 @@ const en: Record<string, string> = {
   未命名对话: 'Untitled chat',
   'Orca CLI 不可用': 'Orca CLI unavailable',
   'Orca CLI 未确认操作': 'Orca CLI did not confirm the action.',
-  原会话已不可用: 'The original chat is unavailable.',
-  'Orca 返回的会话或工作区与目标不符，请刷新后重试。':
-    'Orca returned a different chat or workspace. Refresh and try again.',
-  '已找到会话，请在原生 Threads 中选择对话。': 'Chat found. Select it in Orca Threads.',
-  '已请求恢复会话，尚未确认原工作区的标签。': 'Restore requested. Orca has not confirmed the original workspace tab.',
+  基础清单: 'Basic list',
+  '公开清单不含群聊、话题和完整标签。请在 Orca 中查看。': 'Groups, topics and the full tab list are available in Orca.',
+  '已请求定位配对主机终端，请在 Orca 中核对窗格。': 'Paired terminal requested. Check the pane in Orca.',
+  '已请求打开机器人对话，请在 Orca 中确认选中的标签。': 'Bot chat requested. Check the selected tab in Orca.',
+  '打开新建工作区窗口？': 'Open the new workspace dialog?',
+  '仅限 macOS。允许后先切到所选项目，再通过辅助功能向本机 Orca 发送一次新建工作区快捷键。在这里取消不会切换。若快捷键失败或在 Orca 中取消，已切换的工作区会保留。':
+    'On macOS, the plugin switches to the selected project and sends the new workspace shortcut once via local Accessibility. Cancel here to stay in place. If the shortcut fails or you cancel in Orca, the project stays selected.',
+  '仅限 macOS。插件将通过辅助功能向本机 Orca 发送一次新建工作区快捷键。请在 Orca 中确认项目和分支。':
+    'On macOS, the plugin uses Accessibility to send the new workspace shortcut once to local Orca. Confirm the project and branch in Orca.',
+  '允许本次操作': 'Allow once',
+  '无法确认新建工作区的快捷键，请在 Orca 中手动打开。': 'Shortcut unavailable. Open the new workspace dialog in Orca.',
+  'Orca 未确认快捷键，请检查新建工作区窗口和辅助功能权限。': 'Shortcut unconfirmed. Check the new workspace dialog and Accessibility permission.',
+  '未确认目标工作区，未发送快捷键。': 'Workspace not confirmed. No shortcut was sent.',
+  '请在 macOS 上确认使用辅助功能，或从 Orca 新建工作区。': 'Allow Accessibility on macOS or create the workspace in Orca.',
+  '已打开所属工作区，请在 Orca 中选择原对话、标签或窗格。': 'Workspace open. Select the chat, tab or pane in Orca.',
+  '已打开群工作区，请在 Orca 中选择群聊或话题。': 'Group workspace open. Select the room or topic in Orca.',
+  '请在 Orca 中手动选择此项。': 'Select this item in Orca.',
+  '打开群工作区，需手动选择话题': 'Open the group workspace and select the topic manually',
+  '打开所属工作区，需手动选择标签或窗格': 'Open the workspace and select the tab or pane manually',
+  '在 Orca 编辑器中打开文件': 'Open file in the Orca editor',
+  'Orca 未确认打开文件。': 'Orca did not confirm the file opened.',
+  '群聊或话题已变更，请刷新后重试。': 'The room or topic changed. Refresh and try again.',
   'Orca 尚未确认目标工作区和对话已选中。': 'Orca did not confirm the target workspace and chat.',
   '原对话标签已关闭或变更，请刷新后重试。': 'The original chat tab closed or changed. Refresh and try again.',
   'Orca 尚未切到目标工作区，已停止定位对话。': 'Orca did not switch workspaces. Chat navigation stopped.',
-  'Orca 未确认原对话标签': 'Orca did not confirm the original chat tab.',
-  'Floating 原生定位未启用。': 'Opening floating chats is disabled.',
-  'Orca 未确认标签切换': 'Orca did not confirm the tab change.',
-  'Orca 尚未确认选中原标签或分屏。': 'Orca did not confirm the original tab or split pane.',
+
   'Orca 未确认终端定位': 'Orca did not confirm terminal focus.',
   'Orca 未确认 Bot 标签获得焦点': 'Orca did not confirm focus on the bot tab.',
   'Orca 未返回对应的 Bot 对话': 'Orca did not return the requested bot chat.',
-  'Orca 未能打开群聊标签': 'Orca could not open the group tab.',
   '配对主机 Bot 清单不可用': 'The paired bot list is unavailable.',
   有配对主机不可达: 'A paired host is unreachable.',
   '会话已变更，请刷新后重试': 'The conversation changed. Refresh and try again.',
-  '当前平台请从 Orca 原生 Threads 进入浮动对话。': 'Use Orca Threads to open Floating chats on this platform.',
-  '正在定位浮动对话。': 'Locating Floating chat…',
-  '未找到唯一的原生对话按钮。请在 Orca 左侧展开 Threads，确认对话可见且没有重名。':
-    'No unique chat found. Expand Threads in Orca and check for a visible, unique chat name.',
-  'Floating 标签已变更，请刷新后重试。': 'The Floating tab changed. Refresh and try again.',
-  '无法读取本机 Orca 的辅助功能控件。请检查权限，或直接从 Threads 打开对话。':
-    'Cannot read Orca controls. Check Accessibility permissions or open the chat from Threads.',
-  '仅支持一个可见的 Orca 窗口，请从原生 Threads 选择对话。':
-    'Only one visible Orca window is supported. Select the chat from Threads.',
-  '未确认原生对话点击，请检查 Threads。未重试。': 'The click was not confirmed. Check Threads. No retry was sent.',
-  '已点选原生 Threads，尚无法确认浮动面板和目标标签。未重试。':
-    'Threads was clicked. The Floating panel and tab are unconfirmed. No retry was sent.',
+  'Orca 未确认打开工作区。': 'Orca did not confirm that the workspace opened.',
+  '当前平台请从 Orca 新建工作区。': 'Use Orca to create a workspace on this platform.',
+
   '未能确认 Agent 启动，请先检查工作区。': 'Agent launch not confirmed. Check the workspace before retrying.',
   '无法核对本地备份，已保留 Orca 中的设置。请检查本地配置目录。':
     'Cannot verify the local backup. Orca settings are intact. Check the configuration directory.',

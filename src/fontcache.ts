@@ -3,7 +3,7 @@
 import type { FontFace } from './types'
 
 /** Characters per piece: well under the 64 KiB message cap, with room for the key and the envelope. */
-export const CHUNK_CHARS = 40_000
+const CHUNK_CHARS = 40_000
 
 export type CacheMeta = { family: string; faces: { weight: string; mime: string; length: number }[]; parts: number }
 

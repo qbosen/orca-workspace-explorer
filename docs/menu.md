@@ -56,7 +56,7 @@ The launcher and recognized sessions use text badges drawn by `icons.ts`. The ge
 
 ## The `+` menu (2026-11-18)
 
-The header `+` opens a two-item menu (`showAddMenu`, `main.ts`): `Create new workspace` (Orca's own window, which picks the project itself) and `Create new tab`. The second replaces it with the workspace menu plus a project field above the agent search (`buildMainMenu({ project })`, list in `project-picker.ts`).
+The header `+` menu offers **Create new tab**, with a project field above the agent search. On macOS it also offers **Create new workspace**, which asks before sending the native shortcut. See [platform](platform.md).
 
 - The field's project is the open workspace's, else the selected row's, else none. With none, the terminal, open and agent items are off until one is picked.
 - The target is the project's main checkout (`projectsOf` in `rows.ts`); linked worktrees are not listed (user decision). The list is a flyout like the model list, so it follows `placeFlyout` and has the same back arrow when it covers the menu.

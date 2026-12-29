@@ -1,5 +1,6 @@
 // Turns Orca's flat project and workspace lists into the folder tree the panel draws.
 // Pure: no Orca calls, so the layout rules are testable in Node.
+import { normalizePath } from './paths'
 import type { Attention, GroupNode, ProjectIcon, TreeNode, WorkspaceNode } from './types'
 
 export type ProjectRow = { id: string; name: string; path: string; hidden?: boolean }
@@ -27,12 +28,15 @@ function attentionOf(workspace: WorkspaceRow): Attention {
  * then every folder down to the project. A project outside home hangs straight off its parent folder.
  */
 export function folderPath(projectPath: string, home: string | null): string[] {
-  const path = projectPath.replace(/\/+$/, '')
+  const path = normalizePath(projectPath)
+  if (home) home = normalizePath(home)
   if (home && path.startsWith(`${home}/`)) {
     const parts = path.slice(home.length + 1).split('/')
     if (parts.length === 1) return ['~']
     return [`~/${parts[0]}`, ...parts.slice(1, -1)]
   }
+  if (/^[A-Z]:\/[^/]*$/.test(path)) return [path.slice(0, 3)]
+  if (/^\/\/[^/]+\/[^/]+$/.test(path)) return [path]
   const cut = path.lastIndexOf('/')
   return [cut <= 0 ? '/' : path.slice(0, cut)]
 }
@@ -104,7 +108,8 @@ export function buildTree(
   for (const project of projects) {
     if (project.hidden) continue
     const rows = byProject.get(project.id) ?? []
-    const main = rows.find((row) => row.path === project.path) ?? rows[0]
+    const path = normalizePath(project.path)
+    const main = rows.find(row => row.path === project.path) ?? rows.find(row => normalizePath(row.path) === path) ?? rows[0]
     if (!main) continue
     const node = workspaceNode(main, project.name, false)
     // The main checkout shows its branch even when it matches the project name.

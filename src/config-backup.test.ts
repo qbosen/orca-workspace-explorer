@@ -68,6 +68,7 @@ test('reinstall restores twelve favorite ids, nested layout and preferences but 
       ...initial(),
       'nativeThreads:v1': true,
       'remoteIcons:v1': true,
+      'localAccess:v1': { tabs: true, links: true, profiles: true, sidebar: true },
       'texts:v1': 'PRIVATE',
       'tree:v2': 'PRIVATE',
       'agents:v1': 'PRIVATE',
@@ -77,7 +78,7 @@ test('reinstall restores twelve favorite ids, nested layout and preferences but 
     }
     await archive(dir, data).prepare()
     const body = await read(dir)
-    assert.ok(!body.includes('PRIVATE') && !body.includes('nativeThreads') && !body.includes('remoteIcons'))
+    assert.ok(!body.includes('PRIVATE') && !body.includes('nativeThreads') && !body.includes('remoteIcons') && !body.includes('localAccess'))
     if (process.getuid) assert.equal((await lstat(join(dir, 'config.json'))).mode & 0o777, 0o600)
     const fresh: Values = {}
     const result = await archive(dir, fresh).prepare()
@@ -240,6 +241,61 @@ test('a corrupt only copy and symlinks are preserved without following them', as
     const link = join(dir, 'link')
     await symlink(dir, link)
     await assert.rejects(() => archive(link, initial()).prepare())
+  }))
+
+test('a panel clear submitted during recovery wins in storage and the next snapshot', async () =>
+  isolated(async (dir) => {
+    await archive(dir, { 'favorites:v1': favorites }).save()
+    const live: Values = {}
+    const store = storage(live)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let started!: () => void
+    const reading = new Promise<void>(resolve => { started = resolve })
+    const backup = createBackup({
+      ...store,
+      get: async key => {
+        const value = await store.get(key)
+        if (key === 'favorites:v1' && value === null) {
+          started()
+          await gate
+        }
+        return value
+      }
+    }, async () => dir)
+    const restore = backup.prepare()
+    await reading
+    const clear = backup.write('favorites:v1', [])
+    release()
+    await Promise.all([restore, clear])
+    await backup.save()
+    assert.deepEqual(live['favorites:v1'], [])
+    assert.deepEqual(JSON.parse(await read(dir)).values['favorites:v1'], [])
+    await assert.rejects(() => backup.write('nativeThreads:v1', true))
+    await assert.rejects(() => backup.write('favorites:v1', [1]))
+  }))
+
+test('a save signal from a panel that wrote directly invalidates an outstanding missing-key read', async () =>
+  isolated(async dir => {
+    await archive(dir, { 'favorites:v1': favorites }).save()
+    const live: Values = {}
+    const store = storage(live)
+    let saved: Promise<unknown> | undefined
+    const backup = createBackup({
+      ...store,
+      get: async key => {
+        const value = await store.get(key)
+        if (key === 'favorites:v1' && value === null) {
+          await store.set(key, [])
+          saved = backup.save()
+        }
+        return value
+      }
+    }, async () => dir)
+    assert.equal((await backup.prepare()).restored, 0)
+    await saved
+    assert.deepEqual(live['favorites:v1'], [])
+    assert.deepEqual(JSON.parse(await read(dir)).values['favorites:v1'], [])
   }))
 
 test('backups serialize rapid changes and bound history without rotating on redundant writes', async () =>

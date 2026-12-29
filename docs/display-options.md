@@ -18,7 +18,7 @@ Off by default. With `favoritesInMain:v1` enabled, the same favorites tree appea
 
 ### `主面板展开选项`
 
-Expand this section to set inline expansion independently for Bot conversations, groups, project worktrees and workspace sessions. All four start enabled. Each count opens its details below, even when its own inline arrow is off. The local backup includes `inlineChildren:v1` with boolean fields `bots`, `groups`, `worktrees` and `sessions`. Earlier boolean values are applied to every field.
+Expand this section to choose which Bot conversations, project worktrees and workspace sessions can expand inline. All four switches start enabled. **Groups and topics** preserves a layout preference, but the public inventory has no rooms or topics to expand. **Sessions and tabs** includes listed chats and terminal panes. It omits file and browser tabs. Each available count opens its details below, even when its inline arrow is off. The local backup includes `inlineChildren:v1` with boolean fields `bots`, `groups`, `worktrees` and `sessions`. Earlier boolean values are applied to every field.
 
 The branch button temporarily collapses open worktrees and sessions above, preserving folders and the lower pane. Click **恢复** to show those branches again. The panel keeps this temporary state in memory. Search disables both actions.
 
@@ -26,9 +26,9 @@ The branch button temporarily collapses open worktrees and sessions above, prese
 
 Use the settings button beside the lower search field. Each tab has a stable ID, an optional custom name, sources, statuses and visibility. An empty selection means all. A conversation must match a selected source and a selected status. An unread running conversation appears once. Opening counts in the main pane temporarily replaces these tabs with a scope. Clearing the scope returns to the selected tab.
 
-**Insert row break** appends a movable separator. Drag a separator or a tab in settings, or focus its handle and use Alt + Up / Down. Tabs can also move directly across visible rows. While dragging, empty rows accept drops. Each row has its own overflow menu, keeping its selected tab visible. At least one tab must remain visible.
+**Insert row break** appends a movable separator. Drag a separator or a tab in settings, or focus its handle and use Alt + Up / Down. Tabs can also move directly across visible rows. While dragging, empty rows accept drops. Each row has its own overflow menu, keeping its selected tab visible. Hiding or removing the selected tab selects the first remaining visible tab. The final visible tab cannot be hidden or removed. These edits preserve empty rows and the order of hidden tabs.
 
-The plugin stores the ordered entries and active ID together under `conversationTabs:v1`. Since 0.5.16 the worker writes that key to a separate `tabs/config.json` to keep shared settings readable by the original 0.5.15 build. The editor updates its count on inventory refresh, ignores temporary search text and distinguishes unknown counts from an empty result. Old `showFloating:v1 = false` hides the initial Floating tab only. Floating remains a source in All, and favorites remain available. The lower search is temporary and independent of the main filter. Native navigation consent stays in `nativeThreads:v1` outside backups.
+The plugin stores the ordered entries and active ID together under `conversationTabs:v1`. Since 0.5.16 the worker writes that key to a separate `tabs/config.json` to keep shared settings readable by the original 0.5.15 build. The editor updates its count on inventory refresh, ignores temporary search text and distinguishes unknown counts from an empty result. Old `showFloating:v1 = false` hides the initial Floating tab only. All still includes Floating chats returned by the CLI. The plugin keeps saved shortcuts and shows unavailable entries as placeholders. Use Orca’s Threads to open Floating chats. The lower search is temporary and independent of the main filter. Legacy navigation settings have no effect. Saved group filters remain available, but public inventories omit rooms and topics.
 
 ## External icons
 
@@ -36,7 +36,7 @@ The 加载外部项目图标 switch is off by default. It controls requests to s
 
 ## Local configuration
 
-`createLocalConfig()` in [local-config.ts](../src/panel/local-config.ts) generates a fresh configuration from defaults. `loadLocalConfig()` requests the same plugin's saved preference keys through `orca.storage`. Missing or invalid fields fall back independently. A user change saves just the affected preference. Project caches, agent choices and theme assets are separate from these settings.
+`createLocalConfig()` in [local-config.ts](../src/panel/local-config.ts) generates a fresh configuration from defaults. `loadLocalConfig()` requests the same plugin's saved preference keys through `orca.storage`. Missing or invalid fields fall back independently. A user change saves just the affected preference. Project caches, agent choices and font assets are separate from these settings.
 
 ## The window
 

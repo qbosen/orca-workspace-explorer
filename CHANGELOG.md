@@ -1,5 +1,23 @@
 # Workspace Explorer
 
+## 0.5.17 · 2026-12-29
+
+- Fix Windows folder grouping and main checkout selection when paths use different separators. Use Orca’s configured launcher and look for `orca.exe` on Windows or `orca-ide` on Linux. Desktop testing on these systems is pending.
+- Use only public Host APIs and official CLI commands for session inventory and navigation. Remove direct runtime credentials, private IPC, profile database reads and live audit scripts.
+- Group paired Bots by server, use initials and keep terminal splits. Preserve favorite keys when rooms, topics or tabs are unavailable.
+- Report Bot chat requests separately from verified workspace switches. Choose the original project chat or Floating thread in Orca.
+- Ask before each macOS workspace shortcut. A receipt confirms only the request. Other systems hide this action. See [Security](SECURITY.md).
+- Keep the latest workspace highlight, preserve cleared favorites during recovery, and update chat counts after a slow refresh. A conversation across split panes retains its unread mark.
+
+### 简体中文
+
+- 修复 Windows 路径分隔符不一致时的文件夹分组和主工作树识别。优先使用 Orca 指定的命令，未指定时在 Windows 查找 `orca.exe`，在 Linux 查找 `orca-ide`。两种系统均待实机验证。
+- 清单和导航只用公开宿主接口及官方 CLI。移除内部运行时凭据读取、私有 IPC、主题数据库查询和真实会话审计脚本。
+- 配对机器人按主机分组，头像改为首字。保留终端分屏，缺少群聊、话题或标签时保留收藏标识。
+- 区分机器人私聊请求和已核对的工作区切换。项目内的原对话与浮动对话请在 Orca 中选择。
+- 新建工作区快捷键仅在 macOS 提供，按次确认。回执只表示已请求。详见[安全说明](SECURITY.md)。
+- 快速点击时保留最新的工作区高亮。配置恢复期间清空的收藏不会被旧数据覆盖。慢加载结束后补读清单，同一会话跨窗格保留未读标记。
+
 ## 0.5.16 · 2026-12-29
 
 ### First public release

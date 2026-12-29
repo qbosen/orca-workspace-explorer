@@ -8,9 +8,6 @@ import {
   excludeFavorites,
   isFavoriteCopy,
   parseFavorites,
-  pruneFavorites,
-  removeFavorite,
-  reorderFavorites,
   toggleFavorite
 } from './favorites'
 
@@ -32,20 +29,9 @@ test('toggleFavorite appends new keys to the end and removes existing ones', () 
   assert.deepEqual(toggleFavorite(['a', 'b'], 'fav:a'), ['b'])
 })
 
-test('addFavorite and removeFavorite are idempotent and normalize fav: prefix', () => {
+test('addFavorite is idempotent and normalizes the fav: prefix', () => {
   assert.deepEqual(addFavorite(['a'], 'b'), ['a', 'b'])
   assert.deepEqual(addFavorite(['a'], 'fav:a'), ['a'])
-  assert.deepEqual(removeFavorite(['a', 'b'], 'fav:a'), ['b'])
-  assert.deepEqual(removeFavorite(['a', 'b'], 'c'), ['a', 'b'])
-})
-
-test('addFavorite inserts at start, middle, or end when given a target and position', () => {
-  assert.deepEqual(addFavorite(['a', 'b', 'c'], 'd', 'fav:a', 'before'), ['d', 'a', 'b', 'c'])
-  assert.deepEqual(addFavorite(['a', 'b', 'c'], 'd', 'fav:a', 'after'), ['a', 'd', 'b', 'c'])
-  assert.deepEqual(addFavorite(['a', 'b', 'c'], 'd', 'fav:b', 'before'), ['a', 'd', 'b', 'c'])
-  assert.deepEqual(addFavorite(['a', 'b', 'c'], 'd', 'fav:c', 'after'), ['a', 'b', 'c', 'd'])
-  assert.deepEqual(addFavorite(['a', 'b'], 'd', 'fav:missing', 'before'), ['a', 'b', 'd'])
-  assert.deepEqual(addFavorite(['a', 'b'], 'a', 'fav:b', 'after'), ['a', 'b'])
 })
 
 test('canonicalKey and isFavoriteCopy handle fav: prefix', () => {
@@ -53,19 +39,6 @@ test('canonicalKey and isFavoriteCopy handle fav: prefix', () => {
   assert.equal(isFavoriteCopy('ws:1'), false)
   assert.equal(canonicalKey('fav:ws:1'), 'ws:1')
   assert.equal(canonicalKey('ws:1'), 'ws:1')
-})
-
-test('pruneFavorites drops missing keys and returns null when all exist', () => {
-  const tree = [folder('f', 'work', [ws('p1', 'alpha', { children: [ws('wt1', 'feat', { linked: true })] })])]
-  assert.equal(pruneFavorites(['p1', 'wt1'], tree), null)
-  assert.deepEqual(pruneFavorites(['p1', 'gone', 'wt1'], tree), ['p1', 'wt1'])
-})
-
-test('reorderFavorites moves an item before or after another item', () => {
-  assert.deepEqual(reorderFavorites(['a', 'b', 'c'], 'fav:c', 'fav:a', 'before'), ['c', 'a', 'b'])
-  assert.deepEqual(reorderFavorites(['a', 'b', 'c'], 'a', 'b', 'after'), ['b', 'a', 'c'])
-  assert.deepEqual(reorderFavorites(['a', 'b'], 'a', 'a', 'before'), ['a', 'b'])
-  assert.deepEqual(reorderFavorites(['a', 'b'], 'x', 'a', 'before'), ['a', 'b'])
 })
 
 test('buildFavoritesSection preserves order, prefixes keys, and attaches parent project info to worktrees', () => {

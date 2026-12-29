@@ -1,12 +1,11 @@
 // The title shown after a workspace's name in "title" mode: what its agents are called.
 // The plugin API's `agents.list` leaves out native chats, which `orca agent list --json` includes, so the CLI is the main source.
-import { execFile } from 'node:child_process'
 import { realpath } from 'node:fs/promises'
-import { childEnv, findCommand } from './catalog/run'
+import { normalizePath } from './paths'
 import type { AgentText } from './types'
 
 /** The parts of an `agents.list` row this module reads. */
-export type AgentRow = { title: string | null; task?: { title: string } | null }
+type AgentRow = { title: string | null; task?: { title: string } | null }
 
 /** The first agent's title (the host lists the newest state first), or its open task's title; none for an agent with neither. */
 export function titleOf(agents: readonly AgentRow[]): string | undefined {
@@ -17,15 +16,10 @@ export function titleOf(agents: readonly AgentRow[]): string | undefined {
   return undefined
 }
 
-/** A folder path without trailing slashes, so two spellings of one folder compare equal. */
-export function normalizePath(path: string): string {
-  return path.length > 1 ? path.replace(/\/+$/, '') : path
-}
-
 /** The folder with symlinks resolved (`/tmp` is `/private/tmp` on macOS); a folder that is gone keeps its normalized spelling. */
-export async function realPath(path: string): Promise<string> {
+async function realPath(path: string): Promise<string> {
   try {
-    return await realpath(path)
+    return normalizePath(await realpath(path))
   } catch {
     return normalizePath(path)
   }
@@ -34,7 +28,7 @@ export async function realPath(path: string): Promise<string> {
 const MESSAGE_MAX = 240
 
 /** A reply as one line: line breaks become spaces and Markdown emphasis marks go; cut at `MESSAGE_MAX`. */
-export function oneLine(message: string): string {
+function oneLine(message: string): string {
   return message.replace(/[*`]/g, '').replace(/\s+/g, ' ').trim().slice(0, MESSAGE_MAX)
 }
 
@@ -52,9 +46,15 @@ export function parseCliAgents(stdout: string): CliAgent[] {
   } catch {
     return []
   }
+  return cliAgents(rows)
+}
+
+function cliAgents(rows: unknown): CliAgent[] {
   if (!Array.isArray(rows)) return []
   const agents: CliAgent[] = []
   for (const row of rows as Record<string, unknown>[]) {
+    // A remote path alone cannot identify a folder on this computer.
+    if (row.hostId && row.hostId !== 'local') continue
     const id = typeof row.worktreeId === 'string' ? row.worktreeId : ''
     const cut = id.indexOf('::')
     const kind = typeof row.kind === 'string' ? row.kind : undefined
@@ -126,17 +126,12 @@ export function latestByPath(agents: readonly CliAgent[]): Map<string, AgentText
   )
 }
 
-const APP_CLI = '/Applications/Orca.app/Contents/Resources/bin/orca'
-const TIMEOUT_MS = 15_000
-const MAX_BUFFER = 64 * 1024 * 1024
-
-/** The agents with a title or reply the CLI knows; null when the CLI is missing or fails, so the caller can fall back. */
-export function fetchCliAgents(): Promise<CliAgent[] | null> {
-  const cli = findCommand(['orca'], [APP_CLI])
-  if (!cli) return Promise.resolve(null)
-  return new Promise((resolve) => {
-    execFile(cli, ['agent', 'list', '--json'], { timeout: TIMEOUT_MS, maxBuffer: MAX_BUFFER, env: childEnv() }, (error, stdout) => {
-      resolve(error ? null : parseCliAgents(stdout))
-    })
-  })
+/** Share an active inventory read. Never keep the raw response in a cache. */
+export async function fetchCliAgents(read: () => Promise<unknown>): Promise<CliAgent[] | null> {
+  try {
+    const { agents } = await read() as { agents?: unknown }
+    return Array.isArray(agents) ? cliAgents(agents) : null
+  } catch {
+    return null
+  }
 }

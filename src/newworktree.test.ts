@@ -5,6 +5,8 @@ test('the hotkey call has no screenshot and carries the chord', () => {
   const args = newWorktreeArgs('CmdOrCtrl+N')
   assert.equal(args[0], 'computer')
   assert.equal(args[1], 'hotkey')
+  assert.equal(args[args.indexOf('--environment') + 1], 'local')
+  assert.equal(args.filter(arg => arg === '--environment').length, 1)
   assert.equal(args[args.indexOf('--key') + 1], 'CmdOrCtrl+N')
   assert.ok(args.includes('--no-screenshot'))
 })

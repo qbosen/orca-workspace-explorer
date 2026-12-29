@@ -30,6 +30,7 @@ export type Item = {
   count?: { running: number; total: number; uncertain?: true }
   children?: Item[]
   open?: string
+  navigation?: 'workspace' | 'group' | 'manual' | 'file'
   at?: number
   threadKey?: string
   floating?: boolean
@@ -44,6 +45,7 @@ export type Item = {
 }
 export type BotFolder = { id: string; name: string; keys: string[]; folded: boolean }
 export type SessionIndex = {
+  limited?: true
   workspaces: Record<string, Item>
   bots: Item[]
   groups: Item[]
@@ -56,7 +58,7 @@ export type SessionIndex = {
 export const FLOATING_WORKSPACE_ID = 'global-floating-terminal'
 
 export type Target =
-  | { kind: 'tab'; worktree: string; tabId: string; leafId?: string; sessionId?: string; workspaceId?: string }
+  | { kind: 'tab'; worktree: string; tabId: string; leafId?: string; sessionId?: string; workspaceId?: string; path?: string }
   | { kind: 'chat'; sessionId: string; worktree?: string; workspaceId?: string }
   | { kind: 'terminal'; handle: string; server?: string }
   | { kind: 'bot'; bot: string; chatId: string; server?: string; home?: string }
@@ -88,6 +90,7 @@ type Activity = {
 }
 export type Agent = Activity & {
   worktreeId: string
+  hostId?: string
   paneKey?: string
   orcaSessionId?: string | null
   kind?: string
@@ -121,7 +124,7 @@ export type Work = {
   branch?: string
   bot?: string
   botHome?: boolean
-  botOwner?: { botId: string }
+  botOwner?: { botId: string; installationId?: string; released?: boolean; originChatSessionId?: string }
   agents?: Agent[]
   hostId?: string
   isArchived?: boolean
@@ -130,6 +133,9 @@ export type Work = {
 export type Tab = {
   id: string
   type: string
+  relativePath?: string
+  mode?: string
+  isUntitled?: boolean
   title?: string
   sessionId?: string
   agent?: string
@@ -149,6 +155,7 @@ export type Tabs = {
 export type Terminal = {
   worktreeId: string
   handle: string
+  executionHostId?: string
   tabId?: string
   leafId?: string
   title?: string
@@ -212,6 +219,9 @@ export type Inventory = {
   warnings: string[]
   partial: boolean
   server?: string
+  hostId?: string
+  selector?: string
+  terminalGroups?: Pick<Tabs, 'worktree' | 'tabGroups'>[]
 }
 
 function status(value?: Activity): Status {
@@ -356,10 +366,26 @@ function runner(id?: string) {
   return id ? agentLabel(id) : ''
 }
 
+// Only use a relative path from an editor record. A tab title is never a path.
+export function editorPath(tab: Tab): string | undefined {
+  const path = tab.relativePath
+  if ((tab.type !== 'file' && tab.type !== 'markdown') || tab.mode !== 'edit' || tab.isUntitled ||
+      typeof path !== 'string' || /[\\:\x00-\x1f\x7f]/.test(path) ||
+      path.split('/').some(part => !part || part === '..' || part === '.')) return
+  return path
+}
+
 function register(targets: Map<string, Target>, item: Item, target?: Target): Item {
   if (target) {
     targets.set(item.key, target)
     item.open = item.key
+    if (target.kind === 'room') item.navigation = 'group'
+    if (target.kind === 'chat' || target.kind === 'tab') {
+      if (target.kind === 'tab' && target.path) item.navigation = 'file'
+      else if (target.workspaceId) item.navigation = 'workspace'
+      else if (!(target.kind === 'tab' && target.worktree === FLOATING_WORKSPACE_ID && target.sessionId))
+        item.navigation = 'manual'
+    }
   }
   return item
 }
@@ -394,7 +420,7 @@ export function buildIndex(data: Inventory, targets: Map<string, Target>): Sessi
     partial: data.partial
   }
   if (data.folders) index.folders = data.folders
-  const locations = indexWorkspaces(data, targets, index)
+  const { threadMap, ...locations } = indexWorkspaces(data, targets, index)
   const chatStatus = (c: Chat): Status => {
     if (c.closed) return 'closed'
     const live = locations.bySession.get(c.liveSessionId || c.chatId)
@@ -404,7 +430,24 @@ export function buildIndex(data: Inventory, targets: Map<string, Target>): Sessi
   const context = { ...locations, targets, index, chatStatus }
   const memberRooms = indexGroups(data, context)
   indexBots(data, context, memberRooms)
+  if (data.server && index.bots.length) {
+    index.folders = [{
+      id: data.hostId ?? 'server:' + data.server, name: data.server, folded: false,
+      keys: index.bots.map(bot => bot.sidebarId!)
+    }]
+  }
+  // Bot claims belong to physical panes. Copy the chosen pane only after all
+  // claims settle, keeping the conversation's unread mark off sibling panes.
+  index.threads = [...threadMap.values()]
+    .sort((a, b) => b.time - a.time)
+    .map(({ pane, detail, unread }) => ({ ...pane, detail, ...(unread ? { unread: true } : {}) }))
   return index
+}
+
+// A chat reference can wrap a session address. Check the entire prefix
+// chain at each boundary without rewriting the identity of a direct chat.
+export function isRoomSeat(id: unknown): boolean {
+  return typeof id === 'string' && /^(?:(?:chat|orca_session_id):)*bot-group-member-/i.test(id)
 }
 
 function paneSessionId(pane: string) {
@@ -436,8 +479,9 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
   const activity = new Map<string, Agent[]>()
   const terminalSets = new Map<string, Terminal[]>()
   const layouts = new Map(data.snapshots.map((s) => [s.worktree, s]))
-  const key = (...ids: string[]) => JSON.stringify([server ?? '', ...ids])
-  const threadMap = new Map<string, { row: Item; time: number }>()
+  const publicGroups = new Map(data.terminalGroups?.map(s => [s.worktree, s.tabGroups]))
+  const key = (...ids: string[]) => JSON.stringify([data.hostId ?? server ?? '', ...ids])
+  const threadMap = new Map<string, { pane: Item; time: number; detail: string; unread?: boolean }>()
   for (const a of data.agents) {
     const rows = activity.get(a.worktreeId) ?? []
     rows.push(a)
@@ -463,13 +507,13 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
     const root: Item = { key: key(id), kind: 'workspace', label: project || title, children: [] }
     const sidebarStatus = sidebarStates.find((value) => w?.sidebarStatus === value)
     if (sidebarStatus) root.sidebarStatus = sidebarStatus
-    if (w && !server) register(targets, root, { kind: 'workspace', workspaceId })
+    if (w && !server && !floating) register(targets, root, { kind: 'workspace', workspaceId })
     byWorkspace.set(id, root)
     const agents = new Map<string, Agent>()
     const chats = new Map<string, Agent>()
     for (const a of [...(activity.get(id) ?? []), ...(w?.agents ?? [])]) {
       const pane = a.paneKey || a.orcaSessionId
-      if (!pane) continue
+      if (!pane || isRoomSeat(a.orcaSessionId) || isRoomSeat(paneSessionId(pane))) continue
       const prior = agents.get(pane)
       const newer = prior && (prior.updatedAt ?? 0) > (a.updatedAt ?? 0)
       const merged = newer ? { ...a, ...prior } : { ...prior, ...a }
@@ -488,8 +532,9 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
     const locations = new Map<string, Item>()
     const containers = new Map<string, Item>()
     const paneGroups = new Map<string, string>()
-    if ((layout?.tabGroups?.length ?? 0) > 1) {
-      layout!.tabGroups!.forEach((g, i) => {
+    const tabGroups = layout?.tabGroups ?? publicGroups.get(id) ?? []
+    if (tabGroups.length > 1) {
+      tabGroups.forEach((g, i) => {
         containers.set(g.id, { key: key(id, 'group', g.id), kind: 'pane', label: '分栏 ' + (i + 1), children: [] })
         for (const tab of g.tabOrder) paneGroups.set(tab, g.id)
       })
@@ -500,6 +545,11 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
     const tabs = layout?.tabs ?? []
     const split = new Map<string, number>()
     for (const t of tabs) if (t.parentTabId) split.set(t.parentTabId, 1 + (split.get(t.parentTabId) ?? 0))
+    const listed = new Map<string, number>()
+    for (const term of terminals.values()) {
+      if (term.tabId && term.leafId) listed.set(term.tabId, (listed.get(term.tabId) ?? 0) + 1)
+    }
+    for (const [id, count] of listed) split.set(id, Math.max(count, split.get(id) ?? 0))
     // A session restored into two panes contributes once in each pane group and once in the workspace.
     const paneTotals = new Map<Item, Map<string, boolean>>()
     const incomplete = new Set<Item>()
@@ -516,12 +566,13 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
       }
       record(box)
       if (parent && (split.get(parent) ?? 0) > 1) {
-        if (!containers.has(parent)) {
+        const splitKey = key('split', parent)
+        if (!containers.has(splitKey)) {
           const block: Item = { key: key(id, 'split', parent), kind: 'pane', label: '分屏终端', children: [] }
-          containers.set(parent, block)
+          containers.set(splitKey, block)
           box.children!.push(block)
         }
-        box = containers.get(parent)!
+        box = containers.get(splitKey)!
         record(box)
       }
       box.children!.push(item)
@@ -558,35 +609,30 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
       }
       if (
         !owned.has(id) &&
-        !w?.bot &&
+        (!w?.bot || w.botOwner?.released) &&
         !w?.botHome &&
-        !w?.botOwner &&
+        (!w?.botOwner || w.botOwner.released) &&
         !excludesProjectThreads(w) &&
         !a?.parentPaneKey &&
         !a?.activity?.childOf &&
         (item.kind === 'chat' || a)
       ) {
         const old = threadMap.get(token)
-        if (
-          !old ||
-          (item.state === 'working' && old.row.state !== 'working') ||
-          (time > old.time && old.row.state !== 'working')
-        ) {
+        if (!old || (old.pane.state !== 'working' && (item.state === 'working' || time > old.time))) {
           threadMap.set(token, {
+            pane: item,
             time,
-            row: { ...item, detail: [project || title, !project && item.detail, server].filter(Boolean).join(' · ') }
+            detail: [project || title, !project && item.detail, server].filter(Boolean).join(' · '),
+            unread: item.unread || old?.unread
           })
-        }
-        // Multiple panes can represent the same conversation. Keep a positive
-        // per-pane unread mark even if the displayed target is another pane.
-        if (item.unread || old?.row.unread) threadMap.get(token)!.row.unread = true
+        } else if (item.unread) old.unread = true
       }
       add(item, tab, token)
     }
 
     const seenTabs = new Set<string>()
     for (const t of tabs) {
-      if (seenTabs.has(t.id)) continue
+      if (seenTabs.has(t.id) || isRoomSeat(t.sessionId)) continue
       seenTabs.add(t.id)
       const tabKey = key(id, 'tab', t.id)
       const target: Target = { kind: 'tab', worktree: id, tabId: t.id }
@@ -616,12 +662,14 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
         const pane = t.parentTabId && t.leafId ? t.parentTabId + ':' + t.leafId : t.id
         if (!locations.has(pane)) terminal(pane, t, terminals.get(pane))
       } else {
+        const path = target.workspaceId && editorPath(t)
+        if (path) target.path = path
         add(register(targets, { key: tabKey, kind: 'tab', label: t.title || t.type, detail: t.type }, target), t)
       }
     }
     function terminal(pane: string, t?: Tab, term?: Terminal) {
       const a = agents.get(pane)
-      const handle = term?.connected === false && t ? null : term?.handle || t?.terminal
+      const handle = term?.connected === false ? null : term?.handle || t?.terminal
       const state = a
         ? status(a)
         : term?.connected === false
@@ -647,7 +695,7 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
           : {}),
         detail: runner(a?.agentType || a?.agent || term?.agentIdentity) || 'Terminal'
       }
-      if (handle) register(targets, item, { kind: 'terminal', handle, ...(server ? { server } : {}) })
+      if (handle) register(targets, item, { kind: 'terminal', handle, ...(server ? { server: data.selector ?? server } : {}) })
       else if (t)
         register(targets, item, {
           kind: 'tab',
@@ -658,10 +706,11 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
         })
       locations.set(pane, item)
       byPane.set(key(id, pane), item)
-      addSession(item, a, t)
+      const placement = term?.tabId && term.leafId ? { id: pane, type: 'terminal', parentTabId: term.tabId } : undefined
+      addSession(item, a, t ?? placement)
     }
-    for (const [box, values] of paneTotals) box.count = count(values, partial || incomplete.has(box))
     for (const [pane, term] of terminals) if (!locations.has(pane)) terminal(pane, undefined, term)
+    for (const [box, values] of paneTotals) box.count = count(values, partial || incomplete.has(box))
     for (const [pane, a] of agents) {
       if (used.has(a)) continue
       const chat = isChatAgent(a, pane)
@@ -683,19 +732,17 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
       }
       addSession(item, a)
     }
-    for (const g of layout?.tabGroups ?? []) {
+    for (const g of tabGroups) {
       const box = containers.get(g.id)
       if (box?.children?.length) root.children!.push(box)
     }
     root.count = count(states, uncertain || partial)
     if (!owned.has(id) && !w?.botHome) index.workspaces[workspaceId] = root
   }
-  index.threads = [...threadMap.values()].sort((a, b) => b.time - a.time).map((v) => v.row)
-
-  return { key, work, byPane, bySession, byWorkspace, homeChats, owned, nativeRows, childrenByParent }
+  return { key, work, byPane, bySession, byWorkspace, homeChats, owned, nativeRows, childrenByParent, threadMap }
 }
 
-type Context = ReturnType<typeof indexWorkspaces> & {
+type Context = Omit<ReturnType<typeof indexWorkspaces>, 'threadMap'> & {
   targets: Map<string, Target>
   index: SessionIndex
   chatStatus: (chat: Chat) => Status
@@ -739,6 +786,7 @@ function indexGroups(data: Inventory, { index, targets, key, bySession, chatStat
           state,
           label: member?.name || 'Bot',
           detail: runner(member?.agent),
+          navigation: 'group',
           open: item.key
         })
       }
@@ -753,6 +801,7 @@ function indexGroups(data: Inventory, { index, targets, key, bySession, chatStat
         state: 'unknown',
         kind: 'agent',
         detail: remote.computer,
+        navigation: 'group',
         open: parent.key
       })
     }
@@ -768,10 +817,9 @@ function indexGroups(data: Inventory, { index, targets, key, bySession, chatStat
   return memberRooms
 }
 
-// Only a local roster can authorize reading an upload. Never forward a URL or path.
-function safeAvatar(value: unknown, local: boolean) {
+// Only bundled artwork and emoji from isolated fixtures. Never request an upload.
+function safeAvatar(value: unknown) {
   if (typeof value !== 'string' || value.length > 104) return
-  if (local && /^upload:[a-zA-Z0-9_-]{1,96}$/.test(value)) return value
   if (/^mascot:[A-Z][0-9]$/.test(value)) return value
   if (
     value.length <= 32 &&
@@ -797,7 +845,7 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
 
   // Resolve owners once per host. A legacy name cannot identify two same-named bots.
   const uniqueNames = new Map<string, string | null>()
-  const homes = new Map<string, string>()
+  const homes = new Map<string, string | undefined>()
   const projects = new Map<string, Set<string>>()
   for (const bot of data.bots) {
     uniqueNames.set(bot.name, uniqueNames.has(bot.name) ? null : bot.id)
@@ -805,9 +853,10 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
     projects.set(bot.id, new Set(linked))
   }
   for (const w of work.values()) {
+    if (w.botOwner?.released) continue
     const id = w.botOwner?.botId ?? (w.bot && uniqueNames.get(w.bot))
     if (!id) continue
-    if (w.botHome) homes.set(id, w.worktreeId)
+    if (w.botHome) homes.set(id, homes.has(id) ? undefined : w.worktreeId)
     else if (!excludesProjectThreads(w)) {
       projects.get(id)?.add(w.worktreeId)
       const workspace = byWorkspace.get(w.worktreeId)
@@ -816,7 +865,7 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
   }
   for (const b of data.bots) {
     const home = b.folderWorkspaceId ? 'folder:' + b.folderWorkspaceId : homes.get(b.id)
-    const avatar = safeAvatar(b.avatar, !server && (!b.hostId || b.hostId === 'local'))
+    const avatar = safeAvatar(b.avatar)
     const bot: Item = {
       ...(avatar ? { avatar } : {}),
       key: key('bot', b.id),
@@ -839,6 +888,8 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
     for (const c of b.chats) {
       if (!c.chatId || aliases.has(c.chatId)) continue
       const group = memberRooms.get(c.chatId) ?? memberRooms.get(c.liveSessionId ?? '')
+      // Without a group inventory a member session must not become a private chat.
+      if (!group && (isRoomSeat(c.chatId) || isRoomSeat(c.liveSessionId))) continue
       const item: Item = {
         key: key('chat', b.id, c.chatId),
         label: group?.label || c.title || (c.origin === 'home' ? '主会话' : '未命名对话'),
@@ -849,15 +900,16 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
         children: []
       }
       const place = c.run?.worktreeId && c.run.paneKey && byPane.get(key(c.run.worktreeId, c.run.paneKey))
-      if (group?.open) item.open = group.open
-      else if (c.run) {
-        if (place && place.open) item.open = place.open
+      if (group?.open || c.run) {
+        const origin = group ?? (place || undefined)
+        if (origin?.open) item.open = origin.open
+        if (origin?.navigation) item.navigation = origin.navigation
       } else
         register(targets, item, {
           kind: 'bot',
           bot: b.id,
           chatId: c.chatId,
-          ...(server ? { server } : home ? { home } : {})
+          ...(server ? { server: data.selector ?? server } : home ? { home } : {})
         })
       states.set(c.chatId, item.state === 'working')
       aliases.set(c.chatId, item)
@@ -910,7 +962,7 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
     }
     // A just-created tab can be visible before the bot catalogue knows about it.
     for (const [sid, row] of homeChats.get(home ?? '') ?? []) {
-      if (aliases.has(sid)) continue
+      if (aliases.has(sid) || isRoomSeat(sid)) continue
       bot.children!.push(row)
       states.set(sid, row.state === 'working')
     }
@@ -920,7 +972,11 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
       if (id === home || owned.has(id)) continue
       const shortcut = byWorkspace.get(id)
       if (!shortcut) continue
-      const owner = aliases.get(b.workspaceChats?.[id] ?? '') ?? bot
+      // A public ownership stamp identifies the originating chat, never a
+      // specific live task. Only nest it under a matching chat of this Bot.
+      const stamp = work.get(id)?.botOwner
+      const origin = stamp?.botId === b.id && !stamp.released ? stamp.originChatSessionId : undefined
+      const owner = aliases.get(b.workspaceChats?.[id] ?? origin ?? '') ?? bot
       owner.children!.push(shortcut)
     }
     if (!b.unavailable || states.size) {

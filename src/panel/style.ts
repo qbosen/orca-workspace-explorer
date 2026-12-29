@@ -544,6 +544,7 @@ html.dark .menu-item.destructive:hover, html.dark .menu-item.destructive:focus-v
 .tab-editor .edit-input { min-width:0; width:100%; border:1px solid var(--orca-input,var(--orca-border)); }
 .tab-preview { padding:7px 3px 0; border-top:1px solid var(--orca-border); line-height:1.5; overflow-wrap:anywhere; }
 .tab-preview .tab-note { padding:3px 0; }
+
 .clear-chat-query { margin-left:6px; cursor:pointer; color:var(--orca-foreground); background:none; padding:2px; border:0; font:inherit; text-decoration:underline; }
 .tab-actions { justify-content:flex-end; }
 .tab-actions .remove-tab { color:var(--orca-destructive); margin-right:auto; }

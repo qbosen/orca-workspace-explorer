@@ -31,11 +31,24 @@ function host() {
 }
 
 test('loads projects and workspaces as one tree', async () => {
-  const worker = await mountWorker(main, { host: host() })
+  const worker = await mountWorker({ default: api => main.default(api, { looks: async () => new Map() }) }, { host: host() })
   const tree = await worker.request('tree.load')
   assert.equal(tree.nodes.length, 1)
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
+})
+
+test('no workspace switch or shortcut without per-use confirmation', async () => {
+  const h = host()
+  const worker = await mountWorker(main, { host: h })
+  try {
+    for (const confirmed of [false, 'true', undefined]) {
+      await assert.rejects(() => worker.request('worktree.new', { workspaceId: 'w1', confirmed: confirmed as true }), /辅助功能/)
+    }
+    assert.deepEqual(h.callsOf('workspace.open'), [])
+  } finally {
+    await worker.deactivate()
+  }
 })
 
 test('a terminal starts in the workspace and is brought to the front', async () => {
@@ -90,7 +103,7 @@ test('a rename passes the trimmed name to the host and refuses a blank one', asy
 })
 
 test('models of an agent that cannot list them come back empty and unsupported', async () => {
-  const worker = await mountWorker(main, { host: host() })
+  const worker = await mountWorker({ default: api => main.default(api, { models: async () => [] }) }, { host: host() })
   const catalog = await worker.request('models.get', { agent: 'copilot' })
   assert.deepEqual(catalog, { agent: 'copilot', models: [], fetchedAt: 0, supported: false })
   await assert.rejects(() => worker.request('models.get', { agent: 'Bad Agent' }))
@@ -100,6 +113,41 @@ test('models of an agent that cannot list them come back empty and unsupported',
 test('refuses a request without a workspace id', async () => {
   const worker = await mountWorker(main, { host: host() })
   await assert.rejects(() => worker.request('workspace.open', { workspaceId: '' }))
+  await worker.deactivate()
+})
+
+test('the worker strips an in-flight preview after switching to Title', async () => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let started!: () => void
+  const reading = new Promise<void>(resolve => { started = resolve })
+  const worker = await mountWorker({ default: api => main.default(api, {
+    texts: async () => {
+      started()
+      await gate
+      return { w1: { title: 'Example', message: 'Preview', messageAt: 1 } }
+    }
+  }) }, { host: host() })
+  await worker.request('preferences.write', { key: 'display:v1', value: { detail: 'message' } })
+  const pending = worker.request('agents.text', { includeMessage: true })
+  await reading
+  await worker.request('preferences.write', { key: 'display:v1', value: { detail: 'title' } })
+  release()
+  assert.deepEqual(await pending, { w1: { title: 'Example' } })
+  await worker.request('preferences.write', { key: 'display:v1', value: { detail: 'message' } })
+  assert.equal((await worker.request('agents.text', { includeMessage: true })).w1.message, 'Preview')
+  await worker.deactivate()
+})
+
+test('out-of-contract launch surfaces never reach the CLI', async () => {
+  const calls: unknown[] = []
+  const worker = await mountWorker({ default: api => main.default(api, {
+    launch: async input => { calls.push(input.surface) }
+  }) }, { host: host() })
+  for (const surface of ['chat', 'terminal', 'invalid' as 'chat'] as const) {
+    await worker.request('agent.launch', { workspaceId: 'w1', agent: 'pi', surface })
+  }
+  assert.deepEqual(calls, ['chat', 'terminal', undefined])
   await worker.deactivate()
 })
 

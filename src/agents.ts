@@ -1,7 +1,6 @@
 // Lists the agent CLIs Orca detects on this host via `orca agent installed --json`.
 import { execFile } from 'node:child_process'
-import { childEnv } from './catalog/run'
-import { findOrcaCli } from './worktree'
+import { childEnv, findOrcaCli } from './catalog/run'
 import type { InstalledAgent } from './types'
 
 const TIMEOUT_MS = 10_000
@@ -35,7 +34,7 @@ export function fetchInstalledAgents(): Promise<InstalledAgent[] | null> {
   const cli = findOrcaCli()
   if (!cli) return Promise.resolve(null)
   return new Promise((resolve) => {
-    execFile(cli, ['agent', 'installed', '--json'], { timeout: TIMEOUT_MS, env: childEnv() }, (error, stdout) => {
+    execFile(cli, ['agent', 'installed', '--json'], { timeout: TIMEOUT_MS, env: childEnv(), windowsHide: true }, (error, stdout) => {
       resolve(error ? null : parseInstalledAgents(stdout))
     })
   })

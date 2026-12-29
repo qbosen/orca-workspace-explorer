@@ -5,22 +5,9 @@ How the panel gets Orca's look when the plugin API gives it almost nothing. Move
 ## Theme tokens
 
 - Orca gives frames `--orca-*` CSS variables and a `light` or `dark` class on `<html>`. `orca.on('theme')` fires after both changed. Without a `font-family` the panel renders in a serif font.
-- The left sidebar's colours (`--worktree-sidebar*`, `renderer/src/assets/main.css`) are not among the 22 tokens plugins get (`PANEL_DESIGN_TOKEN_ALLOWLIST`), and no host method reads the theme. The worker's `theme.get` (`src/apptheme.ts`) reads them from the database, see the next section.
+- This build uses public panel colors and stylesheet fallbacks. Custom sidebar colors and tint can differ from the panel. It ignores any earlier sidebar color cache.
 - `--unread`, `--agent-working` and `--agent-question` are not passed either, so `style.ts` hardcodes them (see `Colours copied from Orca`).
 
-## Sidebar colours: `theme.get` (checked 2026-11-17)
-
-Source: `sqlite3 -readonly` on Orca's `profile-state.db`. Fragile like the font used to be: a private DB and a folder layout.
-
-- Keys read: `leftSidebarAppearanceMode`, `leftSidebarTintColor`, `leftSidebarTintOpacity`, `pluginAppThemeLight`, `pluginAppThemeDark`.
-- A slot `plugin:<publisher.id>/<theme id>` is found through `plugins/plugins.lock.json` (`contentHash` is the version folder; the folder can hold older versions with other colours) and that plugin's `orca-plugin.json` (`contributes.themes[].path`).
-- The theme file's `tokens` hold `--worktree-sidebar`, `--worktree-sidebar-accent`, and for the open workspace's card `--worktree-sidebar-active` and `--worktree-sidebar-active-border`. A theme without them, the built-ins and `tinted` give none; the panel then derives them from the text colour as `main.css` does. Checked on `jiangwanyutao.claude-theme`: border `#D97757`.
-- Empty slot: Orca's built-ins (light `#f5f5f5`/`#eaeaea`, dark `#2a2a2a`/`#353535`).
-- Mode `tinted`: `color-mix(tint N%, var(--orca-background))` as `left-sidebar-appearance.ts` does; the accent is the text colour at 9% over it.
-- `match-terminal`, a bad slot or an unknown plugin or theme gives `null`, and the panel shows the estimate in `index.html`: light `--orca-muted` 62% over `--orca-background` (exactly `#f0eee6` in Claude light), dark `--orca-background`.
-- A read that fails now (sqlite timeout, moved database, theme folder missing while the lock file already names a new version, broken JSON) rejects instead. The panel's `catch` then keeps the colours on screen and in `sidebar:v1`. Keep it that way: `null` must mean "no such theme" only.
-- The panel sets `--panel-bg` and `--panel-accent` inline for the base it is in, caches the answer under `sidebar:v1`, and reads again on each look and on `theme`.
-- Dark with the Claude theme: panel and sidebar both measured `rgb(32 32 30)` on the live panel, open row `rgb(46 46 43)`. Not checked live: light theme, `tinted`, a built-in theme.
 
 ## Colours copied from Orca
 
@@ -56,6 +43,4 @@ The panel uses `var(--orca-font-sans)` (2026-11-18). `--orca-font-mono` exists t
 - Accepted: with a cache hit the files are not read again, so a plugin that updates a font under the same name shows the old one until the font is switched.
 - Not checked: a cold worker with no cache, a font with a different weight set.
 
-### Dropped
-
-The earlier workaround, a worker `font.get` reading `appFontFamily` from `profile-state.db` through `sqlite3` (`src/appfont.ts`), was removed 2026-11-18. The sidebar colours still use that DB trick (`theme.get`).
+The worker finds installed fonts under `ORCA_USER_DATA_PATH/plugins` with the standard macOS install directory as a fallback. It does not read the profile database.

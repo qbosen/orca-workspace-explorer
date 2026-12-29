@@ -18,6 +18,7 @@ const cli = JSON.stringify({
   result: {
     agents: [
       { worktreeId: 'r1::/a/b', title: 'old', updatedAt: 1 },
+      { worktreeId: 'r1::/a/b', hostId: 'ssh:elsewhere', title: 'foreign', lastAssistantMessage: 'private', updatedAt: 99 },
       { worktreeId: 'r1::/a/b', title: ' new ', lastAssistantMessage: '**Hi**\n\nthere `x`', updatedAt: 5 },
       { worktreeId: 'r2::/c', title: null, lastAssistantMessage: '', updatedAt: 9 },
       { worktreeId: 'r4::/e/', lastAssistantMessage: 'only reply', updatedAt: 3 },
@@ -32,6 +33,14 @@ test('CLI agents are tied to a folder by the path in their worktree id, the newe
     ['/a/b', { title: 'new', message: 'Hi there x', messageAt: 5 }],
     ['/e', { message: 'only reply', messageAt: 3 }],
     ['/d', { title: 'chat' }]
+  ])
+})
+
+test('CLI paths normalize drive letters and separators but keep folder workspace suffixes', () => {
+  const rows = ['d:\\Dev\\App\\', 'D:\\', 'D:\\Dev\\App::workspace:x', '//server\\share/App\\']
+  const agents = rows.map(path => ({ worktreeId: 'r::' + path, title: 'Demo' }))
+  assert.deepEqual(parseCliAgents(JSON.stringify({ result: { agents } })).map(a => a.path), [
+    'D:/Dev/App', 'D:/', 'D:/Dev/App::workspace:x', '//server/share/App'
   ])
 })
 

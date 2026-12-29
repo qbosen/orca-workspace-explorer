@@ -1,4 +1,4 @@
-// Favorites section: pure state helpers, cloning, pruning and drag-and-drop reordering. No DOM.
+// Favorites section: membership, projection and cloning. Folder order lives in favorite-tree.
 import type { GroupNode, ProjectIcon, TreeNode, WorkspaceNode } from '../types'
 import { groupKey, type UserGroup } from './groups'
 
@@ -35,70 +35,10 @@ export function toggleFavorite(favorites: readonly string[], key: string): strin
   return [...favorites, canonical]
 }
 
-/** Adds a key to favorites if not already present, at the end or before/after a target favorite. */
-export function addFavorite(
-  favorites: readonly string[],
-  key: string,
-  targetKey?: string,
-  position?: 'before' | 'after'
-): string[] {
+/** Dropping on the pinned tab adds a shortcut without moving an existing one. */
+export function addFavorite(favorites: readonly string[], key: string): string[] {
   const canonical = canonicalKey(key)
-  if (favorites.includes(canonical)) return [...favorites]
-  if (targetKey && position) {
-    const target = canonicalKey(targetKey)
-    const targetIndex = favorites.indexOf(target)
-    if (targetIndex !== -1) {
-      const next = [...favorites]
-      const insertAt = position === 'before' ? targetIndex : targetIndex + 1
-      next.splice(insertAt, 0, canonical)
-      return next
-    }
-  }
-  return [...favorites, canonical]
-}
-
-/** Removes a key from favorites if present. */
-export function removeFavorite(favorites: readonly string[], key: string): string[] {
-  const canonical = canonicalKey(key)
-  if (!favorites.includes(canonical)) return [...favorites]
-  return favorites.filter((item) => item !== canonical)
-}
-
-function collectWorkspaceKeys(nodes: readonly TreeNode[], out: Set<string>): void {
-  for (const node of nodes) {
-    if (node.kind === 'workspace') out.add(node.key)
-    collectWorkspaceKeys(node.children, out)
-  }
-}
-
-/** Drops keys that no longer exist in the tree (or in `validGroupKeys`). Returns null when nothing changed. */
-export function pruneFavorites(
-  favorites: readonly string[],
-  nodes: readonly TreeNode[],
-  validGroupKeys?: ReadonlySet<string>
-): string[] | null {
-  if (favorites.length === 0) return null
-  const valid = new Set<string>()
-  collectWorkspaceKeys(nodes, valid)
-  const kept = favorites.filter((key) => key.startsWith('entry:') || valid.has(key) || (validGroupKeys?.has(key) ?? false))
-  return kept.length === favorites.length ? null : kept
-}
-
-/** Moves a dragged favorite before or after a target favorite. */
-export function reorderFavorites(
-  favorites: readonly string[],
-  draggedKey: string,
-  targetKey: string,
-  position: 'before' | 'after'
-): string[] {
-  const dragged = canonicalKey(draggedKey)
-  const target = canonicalKey(targetKey)
-  if (dragged === target || !favorites.includes(dragged) || !favorites.includes(target)) return [...favorites]
-  const without = favorites.filter((key) => key !== dragged)
-  const targetIndex = without.indexOf(target)
-  const insertAt = position === 'before' ? targetIndex : targetIndex + 1
-  without.splice(insertAt, 0, dragged)
-  return without
+  return favorites.includes(canonical) ? [...favorites] : [...favorites, canonical]
 }
 
 type IndexedWorkspace = {

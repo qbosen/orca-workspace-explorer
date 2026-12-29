@@ -3,13 +3,13 @@
 import { savePreference } from './save-preference'
 import type {} from 'orca/frame'
 import '../protocol'
-import { CHANGED_FILES_NOTE, LAUNCH_FAILURE, THREADS_KEY, REMOTE_ICONS_KEY, isOpenable, isProjectFolder, type GroupNode, type InstalledAgent, type ModelCatalog, type ProjectTree, type SidebarLooks, type TreeNode, type WorkspaceNode } from '../types'
+import { CHANGED_FILES_NOTE, LAUNCH_FAILURE, REMOTE_ICONS_KEY, isOpenable, isProjectFolder, type GroupNode, type InstalledAgent, type ModelCatalog, type ProjectTree, type TreeNode, type WorkspaceNode } from '../types'
 import { needsAgentText, pruneTitles, recordTitle, type DisplayOptions, type WorkspaceTexts } from './display'
 import { agentLabel, defaultAgents, parseStoredAgents } from './agents'
 import { agentIcon, icon, projectIcon, type IconName } from './icons'
 import { readPluginFontCache, restorePluginFont, syncPluginFont } from './fontload'
 import { buildLauncher, type LauncherChoice } from './launcher'
-import { threadsConsent, buildDeleteConfirm, buildEditForm, buildGroupMenu, buildMainMenu, buildMoveToGroupMenu, buildRowMenu, closePopover, openPopover, type Popover } from './menu'
+import { worktreeConsent, buildDeleteConfirm, buildEditForm, buildGroupMenu, buildMainMenu, buildMoveToGroupMenu, buildRowMenu, closePopover, openPopover, type Popover } from './menu'
 import { buildOptionsMenu, buildSortMenu } from './options-menu'
 import { buildProjectPicker } from './project-picker'
 import { groupTree } from './grouping'
@@ -42,17 +42,16 @@ import { HIDDEN_SECTION_KEY, hiddenHeaderAttention, hideProject, isHiddenCopy, r
 import { manualOrderBucket, reorderProjects, type ManualOrder } from './manual-order'
 import { MAIN_SECTIONS, mainSectionsCollapsed, toggleMainSections, allCollapsed, containerKeys, worktreeKeys, canRename, filterNodes, keepLooks, navigate, projectOf, projectsOf, toggleAllCollapsed, visibleRows, type NavKey, type Row } from './rows'
 import { applyMonitoring, prunePanes, recordPane, workspaceIds, type PaneStates } from './monitoring'
-import { lookFor, parseLooks } from './sidebar'
 import { CSS } from './style'
 import { SessionView } from './session-view'
 import { SplitPane } from './split-pane'
 import { shrinkImages } from './thumbs'
 import { installTooltips, setTip } from './tooltip'
 import { createStatusMark, refreshAges, renderMessage, renderRows } from './view'
+import { WorkspaceSelection } from './workspace-selection'
 
 /** Bump the version when `ProjectTree` changes shape, so an old cache is not drawn. */
 const TREE_KEY = 'tree:v2' // v1 had no primary child under a project with worktrees
-const SIDEBAR_KEY = 'sidebar:v1'
 const INSTALLED_AGENTS_KEY = 'agents:v1'
 const RELOAD_DEBOUNCE_MS = 300
 const LOOK_RELOAD_MIN_MS = 5000
@@ -64,7 +63,6 @@ type State = {
   collapsed: ReadonlySet<string>
   filter: string
   selectedKey: string | null
-  currentWorkspaceId: string | null
   menuKey: string | null
   agents: readonly InstalledAgent[]
   display: DisplayOptions
@@ -81,7 +79,6 @@ let state: State = {
   ...createLocalConfig().tree,
   filter: '',
   selectedKey: null,
-  currentWorkspaceId: null,
   menuKey: null,
   agents: defaultAgents()
 }
@@ -250,74 +247,37 @@ scrollEl.className = 'scroll'
 const mainFoldButton = toolButton('collapseAll', '收起主面板全部分区', () => {
   setCollapsed(toggleMainSections(state.collapsed, library.inMain))
 })
-const library = new FavoritePanel(scrollEl, () => render(), flash, setFavorites, mainFoldButton, settingsButton, () => {
+const library = new FavoritePanel(scrollEl, () => render(), flash, setFavorites, mainFoldButton, settingsButton, favoriteProjectDrop, () => {
   toggle(FAVORITES_SECTION_KEY, state.collapsed.has(FAVORITES_SECTION_KEY))
 })
 const split = new SplitPane(library.element, () => render(), flash)
-let nativeThreads = false
+let macOS = false
 
-function confirmThreads(key?: string): void {
-  const dialog = threadsConsent(!!key, () => popover.close(), () => {
+function confirmWorktree(workspaceId?: string): void {
+  const dialog = worktreeConsent(!!workspaceId, () => popover.close(), () => {
     popover.close()
-    void run(async () => {
-      await orca.storage.set(THREADS_KEY, true)
-      nativeThreads = true
-      if (key) await openSession(key)
-    })
+    void run(() => orca.plugin.request('worktree.new', { confirmed: true, ...(workspaceId ? { workspaceId } : {}) }))
   })
   const popover = openRowMenu(null, 8, Math.max(8, window.innerHeight / 2 - 112), dialog)
 }
 
-// The workspace event can arrive before or after the open response. Only the
-// matching event should keep the cursor in Favorites instead of revealing Projects.
-let favoriteTargets: { id: string }[] = []
-async function requestOpen<T extends { opened: boolean }>(
-  favoriteId: string | undefined,
-  request: () => Promise<T>
-): Promise<T> {
-  if (!favoriteId) {
-    favoriteTargets = []
-    return request()
-  }
-  pendingReveal = null
-  const target = { id: favoriteId }
-  favoriteTargets = favoriteTargets.filter(item => item.id !== favoriteId)
-  if (favoriteTargets.length || favoriteId !== state.currentWorkspaceId) favoriteTargets.push(target)
-  let opened = false
-  try {
-    const result = await request()
-    opened = result.opened
-    return result
-  } finally {
-    if (!opened) favoriteTargets = favoriteTargets.filter(item => item !== target)
-  }
-}
+const selection = new WorkspaceSelection(() => syncSelection(false))
 
 async function openSession(key: string, source?: HTMLElement): Promise<void> {
-  const favorite = source && library.list.contains(source)
-  if (favorite) selectRow(null)
+  const favorite = !!source && library.list.contains(source)
+  const id = sessions.workspaceFor(key)
+  if (id) pendingReveal = null
+  if (favorite) state = { ...state, selectedKey: null }
   try {
-    const workspace = favorite ? sessions.workspaceFor(key) : undefined
-    const result = await requestOpen(workspace, () => orca.plugin.request('sessions.open', { key }))
+    const result = await selection.openSession(id, favorite, () => orca.plugin.request('sessions.open', { key }))
     if (!result.opened) {
-      if (result.askThreads) confirmThreads(key)
-      else if (result.notice) showFooter(notice(result.notice), false)
+      if (result.notice) showFooter(notice(result.notice), false)
     }
   } finally {
     sessions.refreshSoon()
   }
 }
-const sessions = new SessionView(() => render(), (key, source) => void run(() => openSession(key, source)), split, toggleFavoriteKey, setCollapsed, flash, showRowMenu, {
-  enabled: () => nativeThreads,
-  toggle: (enabled) => {
-    closePopover()
-    if (enabled) confirmThreads()
-    else void run(async () => {
-      await orca.storage.set(THREADS_KEY, false)
-      nativeThreads = false
-    })
-  }
-})
+const sessions = new SessionView(() => render(), (key, source) => void run(() => openSession(key, source)), split, toggleFavoriteKey, setCollapsed, flash, showRowMenu)
 library.watchSources(sessions.directory)
 library.watchSources(sessions.list)
 scrollEl.append(sessions.directory, header, treeEl, hiddenSectionEl)
@@ -358,7 +318,7 @@ async function run(action: () => Promise<unknown>, pending = ''): Promise<void> 
     await action()
     clearFooter(owner)
   } catch (error: unknown) {
-    flash(error)
+    if (owner === footerOwner) flash(error)
   }
 }
 
@@ -517,19 +477,20 @@ function render(scrollToSelected = false): void {
 }
 
 // Selection and the host's current workspace do not change row contents.
-function selectRow(selectedKey: string | null, currentWorkspaceId = state.currentWorkspaceId, scroll = false): void {
-  state = { ...state, selectedKey, currentWorkspaceId }
+function selectRow(selectedKey: string | null, scroll = false): void {
+  state = { ...state, selectedKey }
   syncSelection(scroll)
 }
 
 function syncSelection(scrollToSelected: boolean): void {
   treeEl.removeAttribute('aria-activedescendant')
   library.list.removeAttribute('aria-activedescendant')
-  const owner = !inlineChildren.worktrees && state.currentWorkspaceId
-    ? projectOf(state.tree?.nodes ?? [], state.currentWorkspaceId) : null
+  const highlightedId = selection.highlighted
+  const owner = !inlineChildren.worktrees && highlightedId
+    ? projectOf(state.tree?.nodes ?? [], highlightedId) : null
   for (const row of library.element.querySelectorAll<HTMLElement>('.row[data-key]')) {
     const activeProject = owner && row.dataset.key && canonicalKey(row.dataset.key) === owner.key
-    row.classList.toggle('current', !!activeProject || row.dataset.workspaceId === state.currentWorkspaceId)
+    row.classList.toggle('current', !!activeProject || row.dataset.workspaceId === highlightedId)
     const selected = row.dataset.key === state.selectedKey
     if (row.classList.contains('selected') !== selected) {
       row.classList.toggle('selected', selected)
@@ -573,7 +534,7 @@ function toggle(key: string, expanded: boolean): void {
 function reveal(workspaceId: string | null): void {
   if (!state.tree || !workspaceId) {
     pendingReveal = workspaceId
-    return selectRow(state.selectedKey, workspaceId)
+    return syncSelection(false)
   }
   const result = resolveReveal(
     state.tree.nodes,
@@ -597,8 +558,8 @@ function reveal(workspaceId: string | null): void {
     }
   }
   // resolveReveal only removes folded ancestors.
-  if (result.collapsed.size === state.collapsed.size) selectRow(result.selectedKey, workspaceId, result.found)
-  else setState({ currentWorkspaceId: workspaceId, collapsed: result.collapsed, selectedKey: result.selectedKey }, result.found)
+  if (result.collapsed.size === state.collapsed.size) selectRow(result.selectedKey, result.found)
+  else setState({ collapsed: result.collapsed, selectedKey: result.selectedKey }, result.found)
 }
 
 /** What the agent events say per pane; Orca's workspace list cannot tell "works" from "waits for background work". */
@@ -620,7 +581,7 @@ function clearDetails(): void {
 function loadTitles(now = false): void {
   clearTimeout(titlesTimer)
   const detail = activeDisplay().detail
-  if (!needsAgentText(detail)) return
+  if (document.hidden || !needsAgentText(detail)) return
   const wait = titlesAt + TITLES_MIN_MS - Date.now()
   if (!now && wait > 0) {
     titlesTimer = setTimeout(() => loadTitles(), wait)
@@ -646,6 +607,7 @@ async function reload(): Promise<void> {
   const seq = ++loadSeq
   try {
     const { looksPending, ...loaded } = await orca.plugin.request('tree.load')
+    if (seq !== loadSeq) return
     const ids = workspaceIds(loaded.nodes)
     prunePanes(panes, knownWorkspaceIds, ids)
     knownWorkspaceIds = ids
@@ -663,9 +625,12 @@ async function reload(): Promise<void> {
     if (signature === state.treeSignature) return
     setState({ tree, treeSignature: signature, error: null })
     // The cache is optional: a tree past the 256 KiB storage limit is not kept, nor is an older one.
-    if (!looksPending) orca.storage.set(TREE_KEY, tree).catch(() => orca.storage.delete(TREE_KEY).catch(() => {}))
+    if (!looksPending) orca.storage.set(TREE_KEY, tree).catch(() => {
+      if (seq === loadSeq) void orca.storage.delete(TREE_KEY).catch(() => {})
+    })
     if (pendingReveal) reveal(pendingReveal)
   } catch (error: unknown) {
+    if (seq !== loadSeq) return
     if (state.tree) loadErrorOwner = flash(error)
     else setState({ error: errorText(error) })
   }
@@ -674,7 +639,7 @@ async function reload(): Promise<void> {
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
 function reloadSoon(): void {
   clearTimeout(reloadTimer)
-  reloadTimer = setTimeout(() => void reload(), RELOAD_DEBOUNCE_MS)
+  if (!document.hidden) reloadTimer = setTimeout(() => void reload(), RELOAD_DEBOUNCE_MS)
 }
 
 // ---------------------------------------------------------------- actions
@@ -685,19 +650,25 @@ function rowFor(key: string | null | undefined): Row | undefined {
   return visible.find((row) => row.node.key === key)
 }
 
-async function openWorkspace(workspaceId: string, favorite = false): Promise<void> {
+async function openWorkspace(workspaceId: string, favorite = false, selectedKey = state.selectedKey): Promise<void> {
   pendingReveal = null
-  // Only workspace.changed confirms the current workspace. A refused click keeps the previous highlight.
-  const request = () => orca.plugin.request('workspace.open', { workspaceId })
-  await run(() => requestOpen(favorite ? workspaceId : undefined, request))
+  state = { ...state, selectedKey }
+  await run(() => selection.openWorkspace(workspaceId, favorite,
+    () => orca.plugin.request('workspace.open', { workspaceId })))
 }
 
 /** Pressing a row: open its workspace, or open/close a folder. */
 function activate(row: Row): void {
-  selectRow(row.node.key)
-  if (!inlineChildren.worktrees && row.node.kind === 'workspace' && isProjectFolder(row.node)) sessions.showWorkspace(row.node)
-  else if (isOpenable(row.node)) void openWorkspace(row.node.workspaceId, isFavoriteCopy(row.node.key))
-  else toggle(row.node.key, !row.expanded)
+  const node = row.node
+  if (!inlineChildren.worktrees && node.kind === 'workspace' && isProjectFolder(node)) {
+    selectRow(node.key)
+    sessions.showWorkspace(node)
+  } else if (isOpenable(node)) {
+    void openWorkspace(node.workspaceId, isFavoriteCopy(node.key), node.key)
+  } else {
+    selectRow(node.key)
+    toggle(node.key, !row.expanded)
+  }
 }
 
 type LastChoice = { model?: string; effort?: string }
@@ -861,12 +832,12 @@ function showRowMenu(node: WorkspaceNode, x: number, y: number): void {
           }
         }
       : {}),
-    ...(node.linked
+    ...(node.linked || !macOS
       ? {}
       : {
           onNewWorkspace: () => {
             popover.close()
-            void run(() => orca.plugin.request('worktree.new', { workspaceId: node.workspaceId }))
+            confirmWorktree(node.workspaceId)
           }
         })
   })
@@ -1000,9 +971,9 @@ function showAddMenu(anchor: HTMLElement): void {
       popover.close()
       showWorkspaceMenu(null, x, y, true)
     },
-    onNewWorkspace: () => {
+    onNewWorkspace: !macOS ? undefined : () => {
       popover.close()
-      void run(() => orca.plugin.request('worktree.new', {}))
+      confirmWorktree()
     }
   })
   const popover = openRowMenu(null, x, y, menu)
@@ -1233,7 +1204,7 @@ function showOptions(anchor: HTMLElement): void {
 function defaultProject(): WorkspaceNode | null {
   const nodes = state.tree?.nodes ?? []
   const selected = rowFor(state.selectedKey)?.node
-  return projectOf(nodes, state.currentWorkspaceId) ?? (selected?.kind === 'workspace' ? projectOf(nodes, selected.workspaceId) : null)
+  return projectOf(nodes, selection.confirmed) ?? (selected?.kind === 'workspace' ? projectOf(nodes, selected.workspaceId) : null)
 }
 
 /**
@@ -1496,9 +1467,22 @@ library.tab.addEventListener('drop', (event) => {
   setFavorites(addFavorite(state.favorites, key))
 })
 
-scrollEl.addEventListener('dragover', (event) => {
+// An inline favorite can be a project group. Resolve its actual row before
+// FavoritePanel treats the whole group as a single movable shortcut.
+function favoriteProjectDrop(event: DragEvent, drop: boolean): boolean {
+  if (!dragState?.isProject) return false
+  projectDragOver(event, 'favorites')
+  if (pendingDrop?.action.kind !== 'add-to-group') return false
+  if (drop) commitProjectDrop(event)
+  return true
+}
+
+scrollEl.addEventListener('dragover', event => {
+  projectDragOver(event, event.target instanceof Node && hiddenSectionEl.contains(event.target) ? 'hidden' : 'outside-favorites')
+})
+
+function projectDragOver(event: DragEvent, zone: DropTargetInfo['zone']): void {
   if (!dragState) return
-  const zone = event.target instanceof Node && hiddenSectionEl.contains(event.target) ? 'hidden' : 'outside-favorites'
   const rowEl = event.target instanceof Element ? event.target.closest<HTMLElement>('.row') : null
   const rowKey = rowEl?.dataset.key
   let targetRow: DropTargetInfo['row']
@@ -1530,7 +1514,7 @@ scrollEl.addEventListener('dragover', (event) => {
     }
   }
   const action = resolveDropAction(dragState, { zone, row: targetRow })
-  if (action.kind === 'none') {
+  if (action.kind === 'none' || (zone === 'favorites' && action.kind !== 'add-to-group')) {
     clearDropIndicator()
     return
   }
@@ -1592,6 +1576,10 @@ scrollEl.addEventListener('dragover', (event) => {
   clearDropIndicator()
   scrollEl.classList.add('drop-remove')
   pendingDrop = { action, rowEl: null }
+}
+
+library.list.addEventListener('dragleave', event => {
+  if (!(event.relatedTarget instanceof Node) || !library.list.contains(event.relatedTarget)) clearDropIndicator()
 })
 
 scrollEl.addEventListener('dragleave', (event) => {
@@ -1600,7 +1588,9 @@ scrollEl.addEventListener('dragleave', (event) => {
   if (!related || !scrollEl.contains(related)) clearDropIndicator()
 })
 
-scrollEl.addEventListener('drop', (event) => {
+scrollEl.addEventListener('drop', commitProjectDrop)
+
+function commitProjectDrop(event: DragEvent): void {
   if (!dragState) return
   event.preventDefault()
   const activeDrag = dragState
@@ -1709,7 +1699,7 @@ scrollEl.addEventListener('drop', (event) => {
     .map((row) => row.node.key)
   const nextBucket = reorderProjects(state.manualOrder[bucket], visibleContainerKeys, activeAction.draggedKey, activeAction.targetKey, activeAction.position)
   setManualOrder({ ...state.manualOrder, [bucket]: nextBucket })
-})
+}
 
 scrollEl.addEventListener('dragend', () => clearDrag())
 
@@ -1763,19 +1753,12 @@ search.addEventListener('keydown', (event) => {
 
 // ---------------------------------------------------------------- start
 
-let lastFocusedId: string | null = null
 orca.on('workspace.changed', ({ context }) => {
   const id = context?.workspaceId ?? null
-  // Consume A → B → A even if the host only reports the final, unchanged A.
-  const match = favoriteTargets.findIndex(target => target.id === id)
-  if (match >= 0) favoriteTargets.splice(0, match + 1)
-  if (id === lastFocusedId) return
-  lastFocusedId = id
-  if (match >= 0) selectRow(state.selectedKey, id)
-  else {
-    favoriteTargets = []
-    reveal(id)
-  }
+  const action = selection.changed(id)
+  if (action === 'same') return
+  if (action === 'reveal') reveal(id)
+  else syncSelection(false)
   // Focusing a workspace clears its unread mark, and a new one may not be in the tree yet.
   reloadSoon()
 })
@@ -1785,8 +1768,9 @@ orca.on('agent.status.changed', (event) => {
   sessions.refreshSoon()
   recordPane(panes, event)
   if (needsAgentText(activeDisplay().detail)) {
+    if (event.workspaceListId && event.title?.trim()) titleSeq++
     recordTitle(titles, event)
-    render()
+    if (!document.hidden) render()
   }
   reloadSoon()
 })
@@ -1796,74 +1780,49 @@ orca.plugin.on('tree.changed', reloadSoon)
 // All three share one throttle, since they often fire together.
 let lastLookAt = 0
 function reloadOnLook(): void {
+  if (document.hidden) return
   const now = Date.now()
   if (now - lastLookAt < LOOK_RELOAD_MIN_MS) return
   lastLookAt = now
   sessions.refreshSoon()
-  void loadSidebar()
   void loadAgents()
   void syncPluginFont()
   reloadSoon()
 }
 // Ages are drawn at render time, so a panel left open needs a tick, as Orca's sidebar has.
 const AGE_TICK_MS = 30_000
-setInterval(() => refreshAges(split.element), AGE_TICK_MS)
+setInterval(() => { if (!document.hidden) refreshAges(split.element) }, AGE_TICK_MS)
 setInterval(() => void sessions.refresh(), 10_000)
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') {
-    refreshAges(split.element)
-    reloadOnLook()
+  if (document.hidden) {
+    clearTimeout(reloadTimer)
+    clearTimeout(titlesTimer)
+    return
   }
+  lastLookAt = 0
+  refreshAges(split.element)
+  reloadOnLook()
 })
 document.documentElement.addEventListener('pointerenter', reloadOnLook)
 window.addEventListener('focus', reloadOnLook)
 orca.on('theme', () => {
   closePopover()
-  // The base has changed: the cached looks cover both, so the colours switch at once; then they are read again.
-  applySidebar()
-  void loadSidebar()
   void syncPluginFont()
 })
 
-let sidebarLooks: SidebarLooks | null = null
-
-/** Paints the panel in the left sidebar's colours for the theme base on screen; without them the stylesheet's estimate stays. */
-function applySidebar(): void {
-  const look = lookFor(sidebarLooks, document.documentElement.classList.contains('dark'))
-  const style = document.documentElement.style
-  if (look) {
-    style.setProperty('--panel-bg', look.background)
-    style.setProperty('--panel-accent', look.accent)
-    for (const [name, value] of [['--panel-active', look.active], ['--panel-active-border', look.activeBorder]] as const) {
-      if (value) style.setProperty(name, value)
-      else style.removeProperty(name)
-    }
-  } else {
-    for (const name of ['--panel-bg', '--panel-accent', '--panel-active', '--panel-active-border']) style.removeProperty(name)
-  }
-}
-
-/** Orca sends no event when the app theme changes in settings, so the colours are read at start and on each look. */
-async function loadSidebar(): Promise<void> {
-  try {
-    sidebarLooks = await orca.plugin.request('theme.get')
-    applySidebar()
-    orca.storage.set(SIDEBAR_KEY, sidebarLooks).catch(() => {})
-  } catch {
-    // Keep the colours on screen.
-  }
-}
+let agentsSeq = 0
 
 async function loadAgents(): Promise<void> {
+  const seq = ++agentsSeq
   try {
     const installed = await orca.plugin.request('agents.installed')
-    if (installed && installed.length > 0) {
+    if (installed && seq === agentsSeq) {
       // Only the launcher reads this list when a menu opens.
       state = { ...state, agents: installed }
       orca.storage.set(INSTALLED_AGENTS_KEY, installed).catch(() => {})
     }
   } catch (error: unknown) {
-    flash(error)
+    if (seq === agentsSeq) flash(error)
   }
 }
 
@@ -1878,20 +1837,20 @@ async function start(): Promise<void> {
   render()
   toolbar.inert = split.element.inert = true
   void syncPluginFont()
-  void orca.storage.get(THREADS_KEY).then((value) => { nativeThreads = value === true }, flash)
   void sessions.refresh()
   try {
     const prepared = await orca.plugin.request('preferences.prepare').catch((error) => {
       flash(error)
       return null
     })
-    const [config, tree, sidebar, pluginFont, storedAgents] = await Promise.all([
+    const [config, tree, pluginFont, storedAgents, platform] = await Promise.all([
       loadLocalConfig(key => orca.storage.get(key)),
       orca.storage.get(TREE_KEY),
-      orca.storage.get(SIDEBAR_KEY),
       readPluginFontCache(),
-      orca.storage.get(INSTALLED_AGENTS_KEY)
+      orca.storage.get(INSTALLED_AGENTS_KEY),
+      orca.plugin.request('access.platform').catch(() => null)
     ])
+    macOS = platform?.macOS === true
     if (config.language && config.language !== language()) localize(config.language)
     library.restore(config.pane, config.layout, config.tree.favorites)
     library.setInMain(config.favoritesInMain)
@@ -1902,8 +1861,6 @@ async function start(): Promise<void> {
     sessions.restoreSort(config.botSort)
     // Before the cached tree is drawn: a later change of font would reflow every row.
     restorePluginFont(pluginFont)
-    sidebarLooks = parseLooks(sidebar)
-    applySidebar()
     const cachedAgents = parseStoredAgents(storedAgents)
     setState({
       ...config.tree,
@@ -1918,7 +1875,7 @@ async function start(): Promise<void> {
   } finally {
     toolbar.inert = split.element.inert = false
   }
-  await Promise.all([loadAgents(), reload(), loadSidebar()])
+  await Promise.all([loadAgents(), reload()])
 }
 
 void start()

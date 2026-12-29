@@ -122,13 +122,12 @@ const botFrame = { worktree: 'folder:home', tabs: [] }
 let desktop = 'elsewhere'
 const projectActions = []
 let focusedHandle = null
-let openedRoom = null
 function selectTab(frame, tabId) {
   frame.activeTabId = tabId
   for (const tab of frame.tabs) tab.isActive = tab.id === tabId
 }
 const floatingFrame = inventory.snapshots.find((s) => s.worktree === 'global-floating-terminal')
-async function openFixture(key, allowed) {
+async function openFixture(key) {
   const target = targets.get(key)
   assert.ok(target, 'unregistered panel key')
   const host = {
@@ -143,84 +142,19 @@ async function openFixture(key, allowed) {
       return { ran: true, focused: true, opened: true }
     }
   }
-  const rpc = async (method, params) => {
-    if (method === 'session.tabs.listAll') {
-      if (target.worktree === 'global-floating-terminal') floatingCalls.push([method, params])
-      return { snapshots: [...inventory.snapshots, botFrame] }
-    }
-    if (method === 'agentSession.reveal') {
-      floatingCalls.push([method, params])
-      const chat = floatingFrame.tabs.find((t) => t.sessionId === params.sessionId)
-      if (!chat) return { ok: false }
-      floatingFrame.activeTabId = chat.id
-      for (const tab of floatingFrame.tabs) tab.isActive = tab === chat
-      return { ok: true, sessionId: chat.sessionId, workspaceId: floatingFrame.worktree }
-    }
-    if (method === 'session.tabs.activate') {
-      const snapshot = inventory.snapshots.find((s) => s.tabs.some((t) => t.id === params.tabId))
-      if (!snapshot) throw Error('tab_not_found')
-      if (snapshot.worktree === 'global-floating-terminal') {
-        floatingCalls.push([method, params])
-        return snapshot // An accepted generic focus may leave the other chat selected.
-      }
-      if (params.worktree === 'id:core' && desktop === 'core') {
-        selectTab(snapshot, params.tabId)
-        projectActions.push([method, params.tabId])
-      }
-      return snapshot
-    }
-    if (method === 'bots.chats.open') {
-      assert.equal(params.bot, '1')
-      assert.equal(params.focus, true)
-      desktop = botFrame.worktree
-      const id = 'chat-' + params.chatId
-      botFrame.tabs = [{ id, type: 'agent-session', sessionId: params.chatId }]
-      selectTab(botFrame, id)
-      return { focused: true, chatId: params.chatId, sessionId: params.chatId }
-    }
-    if (method === 'layout.apply') {
-      assert.equal(params.command.type, 'openRoomTab')
-      openedRoom = params.command.botGroupId
-      return { ok: true, result: { tabId: 'room' } }
-    }
-    throw Error('unexpected fixture method')
-  }
   const cli = async (args) => {
-    const app = { bundleId: 'com.stablyai.orca', pid: 123 }
-    const window = { id: 88, isMinimized: false, isOffscreen: false }
-    if (args[1] === 'list-windows') return { app, windows: [window] }
-    const n = Number(args[args.indexOf('--element-index') + 1])
-    if (args[1] === 'click') {
-      const chat = floatingFrame.tabs.find((_, i) => n === i * 10 + 2)
-      assert.ok(chat)
-      floatingCalls.push(['native', chat.sessionId])
-      floatingFrame.activeTabId = chat.id
-      for (const tab of floatingFrame.tabs) tab.isActive = tab === chat
-      return { action: { delivery: 'background' } }
+    if (args[0] === 'bot') {
+      const chatId = args[3]
+      assert.deepEqual(args, ['bot', 'chats', 'open', chatId, '--bot', '1', '--focus', '--environment', 'local'])
+      desktop = botFrame.worktree
+      const id = 'chat-' + chatId
+      botFrame.tabs = [{ id, type: 'agent-session', sessionId: chatId }]
+      selectTab(botFrame, id)
+      return { focused: true, chatId, sessionId: chatId }
     }
-    assert.equal(args[1], 'get-app-state')
-    const treeText =
-      (n ? '' : '1 HTML content\n') +
-      floatingFrame.tabs
-        .map(
-          (tab, i) =>
-            '\t' +
-            (i * 10 + 1) +
-            ' container\n\t\t' +
-            (i * 10 + 2) +
-            ' button ' +
-            tab.title +
-            ', Pi, Floating workspace, 代理已完成\n\t' +
-            (i * 10 + 3) +
-            ' button 移至“已完成”: ' +
-            tab.title
-        )
-        .filter((_, i) => !n || n === i * 10 + 1)
-        .join('\n') +
-      (n ? '' : '\n100 button 最小化浮动工作区')
-    return { snapshot: { app, window, treeText, rootElementIndex: n, truncation: { truncated: false } } }
+    throw Error('unexpected CLI command')
   }
-  return openTarget(target, host, rpc, cli, allowed)
+  return openTarget(target, host, cli)
 }
 const ws = (id, label, detail, extra = {}) => ({
   kind: 'workspace',
@@ -294,13 +228,17 @@ async function main() {
             on() {},
             request: async (name, args) => {
               calls.push([name, args])
-              if (name === 'sessions.open') return window.openFixture(args.key, store['nativeThreads:v1'] === true)
+              if (name === 'preferences.write') {
+                store[args.key] = args.value
+                return { ok: true }
+              }
+              if (name === 'sessions.open') return window.openFixture(args.key)
               if (name === 'agent.launch') throw new Error('SYNTHETIC-PRIVATE-PROMPT')
               return {
                 'sessions.load': index,
                 'tree.load': tree,
-                'theme.get': { dark: null, light: null },
-                'agents.installed': [],
+                'access.platform': { macOS: true },
+                'agents.installed': null,
                 'agents.text': {}
               }[name]
             }
@@ -408,38 +346,19 @@ async function main() {
     assert.equal(desktop, 'folder:home')
     assert.equal(botFrame.activeTabId, 'chat-plan')
     await feed.filter({ hasText: '排查深色' }).locator('.session-item').click()
-    assert.deepEqual(projectActions.splice(0), [
-      ['workspace.open', 'core'],
-      ['session.tabs.activate', 'a']
-    ])
+    assert.deepEqual(projectActions.splice(0), [['workspace.open', 'core']])
     assert.equal(desktop, 'core')
-    assert.equal(coreFrame.activeTabId, 'a')
-    assert.equal(await page.locator('.footer:visible').count(), 0)
+    assert.equal(coreFrame.activeTabId, undefined)
+    assert.match(await page.locator('.footer-text').innerText(), /已打开所属工作区/)
+    await btn('关闭提示').click()
     await btn('取消对话筛选').click()
     assert.equal(await feed.count(), 2)
-    const expectedFloating = (sessionId) => [
-      ['session.tabs.listAll', {}],
-      ['session.tabs.listAll', {}],
-      ['native', sessionId],
-      ['session.tabs.listAll', {}]
-    ]
     assert.equal(floatingFrame.activeTabId, 'second')
     await feed.filter({ hasText: '侧栏布局想法' }).locator('.session-item').click()
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), '取消')
-    if (process.env.SHOTS)
-      await page.locator('[role=alertdialog]').screenshot({ path: process.env.SHOTS + '/native-consent.png' })
-    await btn('取消').click()
-    assert.equal(floatingFrame.activeTabId, 'second')
+    assert.match(await page.locator('.footer-text').innerText(), /手动选择/)
+    await btn('关闭提示').click()
     assert.deepEqual(floatingCalls, [])
-    await feed.filter({ hasText: '侧栏布局想法' }).locator('.session-item').click()
-    await btn('启用并定位').click()
-    await page.waitForFunction(() => store['nativeThreads:v1'] === true)
-    assert.deepEqual(floatingCalls.splice(0), expectedFloating('float'))
-    assert.equal(floatingFrame.activeTabId, 'floating')
     await btn('收藏 侧栏布局想法').click()
-    await feed.filter({ hasText: '临时讨论' }).locator('.session-item').click()
-    assert.deepEqual(floatingCalls.splice(0), expectedFloating('second-session'))
-    assert.equal(floatingFrame.activeTabId, 'second')
     await btn('全部').click()
     await btn('收藏 工作助手').click()
     await page.locator('.directory').getByRole('button', { name: '产品与设计', exact: true }).click({ button: 'right' })
@@ -472,11 +391,10 @@ async function main() {
     }
     await checkFavoriteColumns()
     await favorites.filter({ hasText: '侧栏布局想法' }).locator('.session-item').click()
-    assert.deepEqual(floatingCalls.splice(0), expectedFloating('float'))
-    assert.equal(floatingFrame.activeTabId, 'floating')
-    assert.equal(await page.locator('.footer:visible').count(), 0)
-    assert.equal(await page.locator('.footer.error').count(), 0)
-    // Hiding a tab does not hide its conversations, favorites or navigation permission.
+    assert.deepEqual(floatingCalls, [])
+    assert.equal(floatingFrame.activeTabId, 'second')
+    assert.match(await page.locator('.footer-text').innerText(), /手动选择/)
+    await btn('关闭提示').click()
     await selectConversationTab(page, '浮动对话')
     const combined = page.getByRole('switch', { name: '在主面板显示收藏' })
     await btn('显示设置').click()
@@ -491,7 +409,6 @@ async function main() {
     assert.equal(await feed.count(), 9)
     assert.equal(await favorites.filter({ hasText: '侧栏布局想法' }).count(), 1)
     assert.equal(await page.locator('.favorites-header .section-count').textContent(), '4')
-    assert.equal(await page.evaluate(() => store['nativeThreads:v1']), true)
     assert.equal(await page.evaluate(() => store['favorites:v1'].length), 4)
     assert.equal(await page.getByRole('tablist').count(), 0)
     assert.equal(await page.locator('.directory').isVisible(), true)
@@ -541,12 +458,8 @@ async function main() {
     assert.deepEqual(floatingCalls, [])
     await page.keyboard.press('Escape')
     await btn('对话设置').click()
-    const toggleThreads = page.getByRole('switch', { name: '浮动对话定位' })
-    assert.equal(await toggleThreads.getAttribute('aria-checked'), 'true')
-    await toggleThreads.click()
-    await page.waitForFunction(() => store['nativeThreads:v1'] === false)
-    await favorites.filter({ hasText: '侧栏布局想法' }).locator('.session-item').click()
-    await btn('取消').click()
+    assert.equal(await page.getByRole('switch', { name: '浮动对话定位' }).count(), 0)
+    await page.keyboard.press('Escape')
     assert.deepEqual(floatingCalls, [])
     await favTab.press('ArrowLeft')
     assert.equal(await homeTab.getAttribute('aria-selected'), 'true')
@@ -764,12 +677,14 @@ async function main() {
       await page.evaluate(() => JSON.parse(calls.filter((c) => c[0] === 'sessions.open').at(-1)[1].key)[1]),
       'room'
     )
-    assert.equal(openedRoom, 'g')
-    assert.equal(desktop, 'folder:room')
+    assert.match(await page.locator('.footer-text').innerText(), /手动选择/)
+    assert.equal(desktop, 'folder:home')
     await selectConversationTab(page, '项目')
     await page.locator('.session-list .session-item').filter({ hasText: '排查深色' }).click()
     assert.equal(desktop, 'core')
-    assert.equal(coreFrame.activeTabId, 'a')
+    assert.equal(coreFrame.activeTabId, undefined)
+    assert.match(await page.locator('.footer-text').innerText(), /已打开所属工作区/)
+    await btn('关闭提示').click()
     assert.equal(
       await page.evaluate(() => JSON.parse(calls.filter((c) => c[0] === 'sessions.open').at(-1)[1].key).at(-1)),
       'a'
@@ -816,9 +731,9 @@ async function main() {
               ({
                 'sessions.load': index,
                 'tree.load': tree,
-                'agents.installed': [],
+                'agents.installed': null,
                 'agents.text': {},
-                'theme.get': { dark: null, light: null }
+                'access.platform': { macOS: true }
               }[k])
           }
         }

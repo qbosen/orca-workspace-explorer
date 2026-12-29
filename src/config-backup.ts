@@ -105,7 +105,7 @@ function valid(key: string, v: JsonValue) {
   }
 }
 
-export async function profileDirectory() {
+async function profileDirectory() {
   const profile = process.env.ORCA_USER_DATA_PATH
   if (!profile) throw Error('Profile unavailable')
   const home = await realpath(homedir())
@@ -262,8 +262,11 @@ export function createBackup(store: Store, directory: () => Promise<string> = pr
     for (const [key, value] of Object.entries(prior)) {
       if (Object.hasOwn(values, key)) continue
       if (!recover) throw Error('Missing preference')
-      // Recheck just before writing in case a different panel saved a choice.
-      const current = await store.get(key)
+      // Older frames write directly, then enqueue a backup. A signal received
+      // during the read invalidates its missing-key result.
+      const beforeRead = tail
+      let current = await store.get(key)
+      if (current === null && beforeRead !== tail) current = await store.get(key)
       if (current === null) {
         await store.set(key, value)
         restored++
@@ -277,6 +280,11 @@ export function createBackup(store: Store, directory: () => Promise<string> = pr
     return { restored, saved: mainSaved || !!tabSaved }
   }
   return {
+    // All panels share this worker. Orca storage has no atomic "set if missing".
+    write: (key: string, value: JsonValue) => queue(async () => {
+      if (typeof key !== 'string' || value === undefined || !valid(key, value)) throw Error('Invalid preference')
+      await store.set(key, value)
+    }),
     prepare: () => queue(() => sync(true)),
     save: () => queue(() => sync(false))
   }

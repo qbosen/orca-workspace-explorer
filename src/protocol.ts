@@ -1,17 +1,23 @@
 // The panel <-> worker contract, declared once: both sides read it.
-import type { AgentLaunch, AgentText, FontFace, InstalledAgent, ModelCatalog, ProjectTree, SidebarLooks } from './types'
+import type { AgentLaunch, AgentText, FontFace, InstalledAgent, ModelCatalog, ProjectTree } from './types'
 
+import type { JsonValue } from 'orca'
 import type { SessionIndex } from './sessions'
+
+// A workspace switch can succeed without selecting the requested chat or pane.
+export type SessionOpenResult =
+  | { opened: true }
+  | { opened: false; notice: string; workspaceOpened?: true; requested?: true }
 
 declare module 'orca' {
   interface PluginRequests {
     /** Snapshot this plugin's preferences. No filenames or backup contents cross the frame boundary. */
     'preferences.prepare': { output: { restored: number } }
+    'preferences.write': { input: { key: string; value: JsonValue }; output: { ok: true } }
     'preferences.backup': { output: { saved: boolean } }
+    'access.platform': { output: { macOS: boolean } }
     'sessions.load': { output: SessionIndex }
-    /** One bounded chunk of a versioned local upload from the current roster. */
-    'sessions.avatar': { input: { key: string; version: string; offset: number }; output: { data: string; more: boolean } | null }
-    'sessions.open': { input: { key: string }; output: { opened: true } | { opened: false; notice: string; askThreads?: boolean } }
+    'sessions.open': { input: { key: string }; output: SessionOpenResult }
     /** Projects and workspaces as a folder tree. */
     'tree.load': { output: ProjectTree }
     /** Shows a workspace, as clicking it in Orca's own sidebar does. */
@@ -30,7 +36,7 @@ declare module 'orca' {
      * Opens Orca's own "Create worktree" window (by sending its shortcut). With a workspace, that one is shown
      * first so the window starts on its project.
      */
-    'worktree.new': { input: { workspaceId?: string }; output: { opened: true } }
+    'worktree.new': { input: { workspaceId?: string; confirmed: true }; output: { requested: true } }
     /** An agent's models: the cached list at once, or a fresh one with `refresh`. */
     'models.get': { input: { agent: string; refresh?: boolean }; output: ModelCatalog }
     /** One face of a plugin's font named `Family (plugin.key)`, and how many there are; null when it cannot be found, `face: null` for a file that cannot be sent. */
@@ -39,8 +45,6 @@ declare module 'orca' {
     'agents.text': { input: { includeMessage: boolean }; output: Record<string, AgentText> }
     /** Agents Orca detects on this host (enabled in Settings → Agents), or null when the CLI is missing or fails. */
     'agents.installed': { output: InstalledAgent[] | null }
-    /** The left sidebar's colours under the chosen app theme, for both bases. */
-    'theme.get': { output: SidebarLooks }
   }
   interface PluginPanelEvents {
     /** A background refresh finished for one agent. */

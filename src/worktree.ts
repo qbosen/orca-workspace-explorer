@@ -1,9 +1,8 @@
 // Shared `orca ... --json` CLI runner and workspace metadata commands that have no plugin host method.
 import { execFile } from 'node:child_process'
-import { childEnv, findCommand } from './catalog/run'
+import { childEnv, findOrcaCli } from './catalog/run'
 import { CHANGED_FILES_NOTE } from './types'
 
-const APP_CLI = '/Applications/Orca.app/Contents/Resources/bin/orca'
 const TIMEOUT_MS = 15_000
 
 /** Turns a `workspace.list` id into the `--worktree` selector `orca` accepts. */
@@ -21,23 +20,19 @@ export function parseOrcaJsonError(stdout: string, stderr: string, error: Error 
   try {
     reply = JSON.parse(stdout) as { ok?: unknown; error?: { message?: unknown } }
   } catch {
-    // Non-JSON output counts as success when the process exited cleanly.
+    // A successful process exit alone cannot confirm a workspace mutation.
   }
-  const ok = !error && reply?.ok !== false
+  const ok = !error && reply?.ok === true
   if (ok) return null
   if (typeof reply?.error?.message === 'string' && reply.error.message.trim()) return reply.error.message.trim()
   return (stderr || error?.message || fallback).trim().slice(-300)
-}
-
-export function findOrcaCli(): string | null {
-  return findCommand(['orca'], [APP_CLI])
 }
 
 export function runOrcaJson(args: string[], options: { timeoutMs?: number; fallback: string }): Promise<void> {
   const cli = findOrcaCli()
   if (!cli) return Promise.reject(new Error('the orca command was not found'))
   return new Promise((resolve, reject) => {
-    execFile(cli, args, { timeout: options.timeoutMs ?? TIMEOUT_MS, env: childEnv() }, (error, stdout, stderr) => {
+    execFile(cli, [...args, '--environment', 'local'], { timeout: options.timeoutMs ?? TIMEOUT_MS, env: childEnv(), windowsHide: true }, (error, stdout, stderr) => {
       const failure = parseOrcaJsonError(stdout, stderr, error, options.fallback)
       if (failure === null) resolve()
       else reject(new Error(failure))

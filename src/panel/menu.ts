@@ -477,21 +477,31 @@ export function buildEditForm(options: EditFormOptions): HTMLElement {
 /** `failure` turns the popover into Orca's failed-delete prompt: the error text and a Force Delete button. */
 export type DeleteConfirmOptions = { name: string; failure?: string; onConfirm: () => void; onCancel: () => void }
 
-export function threadsConsent(locate: boolean, cancel: () => void, allow: () => void): HTMLElement {
+export function worktreeConsent(fromProject: boolean, cancel: () => void, allow: () => void): HTMLElement {
+  return confirmAccessibility(
+    t('打开新建工作区窗口？'),
+    fromProject
+      ? t('仅限 macOS。允许后先切到所选项目，再通过辅助功能向本机 Orca 发送一次新建工作区快捷键。在这里取消不会切换。若快捷键失败或在 Orca 中取消，已切换的工作区会保留。')
+      : t('仅限 macOS。插件将通过辅助功能向本机 Orca 发送一次新建工作区快捷键。请在 Orca 中确认项目和分支。'),
+    t('允许本次操作'), cancel, allow
+  )
+}
+
+function confirmAccessibility(heading: string, description: string, label: string, cancel: () => void, allow: () => void): HTMLElement {
   const root = el('div', 'edit-form')
   root.setAttribute('role', 'alertdialog')
   const title = el('div', 'options-title')
-  title.textContent = t('启用浮动对话定位？')
+  title.textContent = heading
   root.setAttribute('aria-label', title.textContent)
   const note = el('div', 'confirm-text')
-  note.textContent = t('仅限 macOS。定位时，插件通过本机 Orca 辅助功能读取窗口控件（可能含聊天文本），并点选匹配的 Threads 对话。Orca 可能展开面板并标为已读。插件不截图、不保存窗口文本。可在对话设置中关闭。')
+  note.textContent = description
   const actions = el('div', 'confirm-actions')
   const skip = el('button', 'btn')
   skip.textContent = t('取消')
   skip.dataset.autofocus = ''
   skip.addEventListener('click', cancel)
   const ok = el('button', 'btn primary')
-  ok.textContent = locate ? t('启用并定位') : t('启用')
+  ok.textContent = label
   ok.addEventListener('click', allow)
   actions.append(skip, ok)
   root.append(title, note, actions)

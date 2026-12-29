@@ -5,7 +5,14 @@ cd "$(dirname "$0")/.." || exit 1
 
 "${TSC:-tsc}" -p . || exit 1
 
-out=$("${ORCA_CLI_COMMAND:-orca}" plugin test . 2>&1) || {
+cli=${ORCA_CLI_COMMAND:-}
+if [ -z "$cli" ]; then
+  case "$(uname -s)" in
+    Linux) cli=orca-ide ;;
+    *) cli=orca ;;
+  esac
+fi
+out=$("$cli" plugin test . 2>&1) || {
   echo "$out"
   exit 1
 }

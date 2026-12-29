@@ -10,7 +10,6 @@ declare module 'node:fs' {
 }
 declare module 'node:fs/promises' {
   export function readFile(path: string, encoding: 'utf8'): Promise<string>
-  export function readFile(path: string): Promise<{ length: number; toString(encoding: 'base64'): string }>
   export function realpath(path: string): Promise<string>
   export function mkdir(path: string, options?: { mode?: number; recursive?: boolean }): Promise<void>
   export function rename(from: string, to: string): Promise<void>
@@ -26,6 +25,9 @@ declare module 'node:fs/promises' {
   export function rm(path: string, options?: { recursive?: boolean; force?: boolean }): Promise<void>
 }
 declare module 'node:path' {
+  export const posix: { delimiter: string; join(...parts: string[]): string; isAbsolute(path: string): boolean }
+  export const win32: typeof posix
+  export function isAbsolute(path: string): boolean
   export function basename(path: string): string
   export function relative(from: string, to: string): string
   export function dirname(path: string): string
@@ -46,15 +48,10 @@ declare module 'node:child_process' {
     on(event: 'error', listener: (error: Error) => void): void
     on(event: 'close', listener: (code: number | null) => void): void
   }
-  export function spawn(
-    command: string,
-    args: readonly string[],
-    options?: { cwd?: string; env?: Record<string, string | undefined>; stdio?: 'pipe' }
-  ): ChildProcess
   export function execFile(
     file: string,
     args: readonly string[],
-    options: { timeout?: number; maxBuffer?: number; env?: Record<string, string | undefined>; cwd?: string },
+    options: { timeout?: number; maxBuffer?: number; env?: Record<string, string | undefined>; cwd?: string; windowsHide?: boolean },
     callback: (error: (Error & { code?: number | string }) | null, stdout: string, stderr: string) => void
   ): ChildProcess
 }
@@ -71,13 +68,7 @@ declare module 'node:fs/promises' {
 declare module 'node:crypto' {
   export function createHash(algorithm: 'sha256'): { update(text: string): { digest(encoding: 'hex'): string } }
 }
-declare module 'node:net' {
-  export function createConnection(path: string): AsyncIterable<string> & {
-    setEncoding(encoding: 'utf8'): void
-    write(line: string): void
-    destroy(error?: Error): void
-  }
-}
+
 declare function fetch(
   url: string,
   init?: { signal?: unknown; redirect?: 'manual'; credentials?: 'omit' }

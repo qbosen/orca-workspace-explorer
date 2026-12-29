@@ -4,7 +4,7 @@ What `workspace.list`, `project.list`, `orca project list` and agent events give
 
 ## Host data
 
-- `project.list` and `workspace.list({ includeStatus: true })` supply the base tree. Workspace Explorer loads open tabs, conversations and bot activity independently. See [sessions.md](sessions.md) for the join keys and the limits in Orca 1.4.321.
+- `project.list` and `workspace.list({ includeStatus: true })` supply the base tree. Workspace Explorer loads public terminal, conversation and Bot inventories independently. See [sessions.md](sessions.md) for join keys and limitations.
 - `project.list` drops the icon and colour. They come from `orca project list --json` (`repoIcon`, `badgeColor`), matched by `sourceRepoIds` (the host `projectId` is a repo uuid; the CLI row id is `repo:<uuid>` or `git:...`). Code: `src/appearance.ts` (checked 2026-11-17).
   - The command takes about 1 s (more with favicon fetches), so `createLooksCache` never waits: every `tree.load` answers from memory and refreshes behind.
   - A worker just started answers `looksPending: true` with no looks; the panel keeps the icons it shows (`keepLooks`) and does not cache that tree.

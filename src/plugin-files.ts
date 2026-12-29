@@ -2,7 +2,22 @@
 // even inside a package: otherwise one plugin could point at another's files.
 import { constants } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
-import { basename, dirname, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+
+export type ReadJson = (path: string) => Promise<unknown>
+
+export function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+}
+
+/** The installed folder of a plugin: `plugins.lock.json` names the version, its `contentHash` is the folder name. */
+export async function findPluginRoot(pluginsDir: string, pluginKey: string, readJson: ReadJson): Promise<string | null> {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(pluginKey)) return null
+  const lock = record(record(await readJson(join(pluginsDir, 'plugins.lock.json')))?.plugins)
+  const contentHash = record(lock?.[pluginKey])?.contentHash
+  if (typeof contentHash !== 'string' || !/^[0-9a-f]+$/.test(contentHash)) return null
+  return resolve(pluginsDir, pluginKey, contentHash)
+}
 
 export async function pluginBytes(pluginsDir: string, file: string, limit: number): Promise<Uint8Array | null> {
   const root = resolve(pluginsDir)

@@ -12,7 +12,7 @@
 ## Rejected
 
 - Hook or settings hack to choose model and effort: unnecessary, `orca agent launch` takes them.
-- Remote favicons (Google): no network inside a plugin.
+- The original panel rejected remote favicons. The panel still cannot fetch them. The current worker can download selected icons after [explicit opt-in](../SECURITY.md).
 - Fast toggle: no CLI flag.
 - Calling Orca's `project.setHidden` for hiding projects (2026-12-04): rejected in favour of plugin-local `hidden:v1` storage (`src/panel/hidden.ts`) so the manifest needs no extra permission and Orca's own sidebar is untouched.
 - User-made project groups (2026-12-09):
@@ -29,10 +29,10 @@
 
 ## Project menu (2026-11-17)
 
-- Right-click or `…` on a project (a main checkout, `linked: false`) shows two items, New tab and New workspace. A folder row has no menu.
+- Right-click or `…` on a project offers New tab. New workspace also appears on macOS. A folder row has no menu.
   - A linked worktree row shows New tab only (user request, 2026-11-17). New tab opens the workspace menu for it (checked live by the user, 2026-11-18).
-  - New tab on a project replaces the project menu with the workspace menu of the main checkout (same point). New workspace shows that checkout (`workspace.open`) and then sends Orca's create-worktree shortcut (see `platform.md`).
+  - New tab on a project replaces the project menu with the workspace menu of the main checkout (same point). New workspace asks for confirmation before showing that checkout and sending Orca’s create-worktree shortcut (see `platform.md`).
   - `Edit Details…` (2026-11-18, user request): on a linked worktree row (not the `primary` child), below a separator. A name field that calls `workspace.rename` (max 200 characters, one line, see `host-api.md`) and reloads the tree. Not checked on the live panel.
   - Only the name: Orca's own dialog also edits comment and links, which exist only in the CLI (`orca worktree set`); not added. Project rows and the primary child draw the project's name, not the workspace's, so a rename would not show there and they get no item.
 - Orca's window starts on the shown project (checked by the user, 2026-11-17), so the `workspace.open` step is how the project is passed in; there is no API for it.
-- Accepted: the worker sends the shortcut right after `workspace.open` without waiting for Orca to switch. A race (window on the previous project) was not seen; add a short wait or a poll of the active workspace only if it shows up, e.g. on a cold start. If the shortcut step fails, the switch to the project's workspace stays; the panel shows the error.
+- As of 0.5.17 the worker checks the selected workspace before sending a shortcut. A stale or unconfirmed target cancels the shortcut. If the shortcut fails, the switch to the project’s workspace stays and the panel shows the error.

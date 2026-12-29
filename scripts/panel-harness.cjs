@@ -14,38 +14,40 @@ function withCatalog(fixture) {
   return {
     ...fixture,
     async host(method, params) {
-      if (method === 'project.list') return { projects: data.projects || [] }
+      if (method === 'project.list') return fixture.projectList ? fixture.projectList() : { projects: data.projects || [] }
       if (method === 'workspace.list') return { workspaces: data.workspaces || [] }
       return fixture.host(method, params)
     },
-    async rpc(method, params) {
-      switch (method) {
-        case 'worktree.ps':
-          return { worktrees: data.worktrees }
-        case 'agent.list':
-          return { agents: data.agents }
-        case 'terminal.list':
-          return { terminals: data.terminals }
-        case 'session.tabs.listAll':
-          return { snapshots: data.snapshots }
-        case 'bots.list':
-          return { bots: data.bots, botSidebarFolders: { folders: data.folders || [] } }
-        case 'bots.groups.list':
-          return { groups: data.groups }
-        case 'bots.chatTree':
-          return data.bots.find((b) => b.id === params.botId)
-        case 'bots.chats':
-          return { chats: [] }
-        default:
-          return fixture.rpc(method, params)
+    async cli(args) {
+      if (args.at(-2) === '--environment' && args.at(-1) === 'local') {
+        if (args[0] === 'worktree' && args[1] === 'ps') {
+          await fixture.beforeListing?.()
+          return { worktrees: data.worktrees.map(w => {
+            // The simulated desktop keeps tabs. Only the public ps projection
+            // of its chat agents reaches the plugin, never frames or file paths.
+            const frame = data.snapshots?.find(s => s.worktree === w.worktreeId)
+            if (!frame || w.agents) return w
+            const agents = frame.tabs.filter(t => t.type === 'agent-session').map(t => ({
+              paneKey: 'structured-agent-session-' + t.sessionId + ':1', orcaSessionId: t.sessionId,
+              conversationName: t.title, agentType: t.agent, ...t.chatStatus
+            }))
+            agents.push(...data.agents.filter(a => a.worktreeId === w.worktreeId))
+            return { ...w, agents }
+          }) }
+        }
+        if (args[0] === 'agent' && args[1] === 'list') return { agents: data.agents }
+        if (args[0] === 'terminal' && args[1] === 'list') return { terminals: data.terminals }
+        if (args[0] === 'bot' && args[1] === 'chats' && args[2] === '--bot') {
+          const bot = data.bots.find(b => b.id === args[3])
+          return { chats: (bot?.chats ?? []).map(c => ({
+            id: c.chatId, title: c.title, closed: c.closed, unread: c.unread, lastActivityAt: c.lastActiveAt
+          })) }
+        }
       }
-    },
-    cli:
-      fixture.cli ??
-      (async (args) => {
-        assert.deepEqual(args, ['bot', 'list', '--environment', 'local'])
-        return { bots: [] }
-      })
+      if (fixture.cli) return fixture.cli(args)
+      assert.deepEqual(args, ['bot', 'list', '--environment', 'local'])
+      return { bots: data.bots.map(({ id, name, agent }) => ({ id, name, agent })) }
+    }
   }
 }
 async function mountPanel(browser, input, width = 360) {
@@ -84,25 +86,24 @@ async function mountPanel(browser, input, width = 360) {
     './config-backup': {
       createBackup:
         fixture.backup ??
-        (() => ({
+        ((storage) => ({
+          write: (key, value) => storage.set(key, value),
           prepare: async () => ({ restored: 0 }),
           save: async () => ({ saved: true })
         }))
     },
-    './catalog/run': { childEnv: () => ({}) },
-    './orca-connection': {
-      callOrca: async (method, params) => structuredClone(await fixture.rpc(method, structuredClone(params)))
-    },
+    './catalog/run': { childEnv: () => ({}), findOrcaCli: () => 'test-cli' },
     './worktree': {
-      findOrcaCli: () => 'test-cli',
       setWorkspaceUnread: (id, unread) => fixture.effect('unread', id, unread),
       deleteWorkspace: (id, force) => fixture.effect('delete', id, force)
     },
-    './agents': { fetchInstalledAgents: async () => [{ id: 'pi', name: 'Pi' }] },
+    './agents': { fetchInstalledAgents: fixture.installed ?? (async () => [{ id: 'pi', name: 'Pi' }]) },
     './appearance': { createLooksCache: () => () => fixture.looks ?? new Map() },
-    './apptheme': { readSidebarLooks: () => ({ dark: null, light: null }) },
     './demo': { demoConfig: () => null, isDemoMode: () => false },
-    './newworktree': { openNewWorktreeDialog: () => fixture.effect('dialog') },
+    './newworktree': { openNewWorktreeDialog: async ready => {
+      if (!await ready()) throw Error('未确认目标工作区，未发送快捷键。')
+      return fixture.effect('dialog')
+    } },
     './launch': { launchAgent: (args) => fixture.effect('launch', structuredClone(args)) },
     './pluginfont': { readFontFace: () => null },
     './titles': { fetchCliAgents: async () => null, titleOf: (agents) => agents[0]?.title },
@@ -135,7 +136,7 @@ async function mountPanel(browser, input, width = 360) {
       Buffer,
       setTimeout,
       clearTimeout,
-      process: { env: {}, platform: 'darwin' },
+      process: { env: {}, platform: fixture.platform ?? 'darwin' },
       require: (name) => imports[name] ?? unexpected(name)
     },
     { filename: 'worker.bundle.cjs' }

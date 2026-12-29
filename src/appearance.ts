@@ -1,16 +1,15 @@
 // Project icons and badge colours. The plugin host API leaves them out of `project.list`, so they
 // come from `orca project list --json`, whose rows carry `repoIcon` and `badgeColor`.
 import { execFile } from 'node:child_process'
-import { childEnv, findCommand } from './catalog/run'
+import { childEnv, findOrcaCli } from './catalog/run'
 import { assignMarks } from './repo-mark'
 import type { ProjectLook } from './tree'
 import { embeddedIcon, type ProjectIcon } from './types'
 import { downloadIcon, iconUrl } from './remote-icons'
 
-export type LooksLoader = () => Promise<Map<string, ProjectLook>>
+type LooksLoader = () => Promise<Map<string, ProjectLook>>
 export type LooksCache = ReturnType<typeof createLooksCache>
 
-const APP_CLI = '/Applications/Orca.app/Contents/Resources/bin/orca'
 const TIMEOUT_MS = 15_000
 const MAX_BUFFER = 64 * 1024 * 1024
 
@@ -63,7 +62,7 @@ export function parseLooks(stdout: string, remote = false): Map<string, ProjectL
 }
 
 const remoteImages = new Map<string, Promise<string | null>>()
-async function inlineRemoteIcons(looks: Map<string, ProjectLook>): Promise<void> {
+async function inlineRemoteIcons(looks: Map<string, ProjectLook>, allowed: () => Promise<boolean>): Promise<void> {
   const pending = [...new Set(looks.values())].filter(
     (look) => look.icon?.type === 'image' && !embeddedIcon(look.icon.src)
   )
@@ -75,7 +74,14 @@ async function inlineRemoteIcons(looks: Map<string, ProjectLook>): Promise<void>
         let request = remoteImages.get(src)
         if (!request) {
           if (remoteImages.size >= 64) remoteImages.delete(remoteImages.keys().next().value!)
-          request = downloadIcon(src)
+          // A revoked permission must not leave a permanent negative cache entry.
+          let revoked = false
+          request = downloadIcon(src, fetch, async () => {
+            revoked = !(await allowed())
+            return !revoked
+          }).finally(() => {
+            if (revoked && remoteImages.get(src) === request) remoteImages.delete(src)
+          })
           remoteImages.set(src, request)
         }
         const data = await request
@@ -121,19 +127,20 @@ export function createLooksCache(
 }
 
 /** Never rejects: without the CLI every project simply keeps Orca's default icon. */
-export function fetchLooks(remote = false): Promise<Map<string, ProjectLook>> {
-  const cli = findCommand(['orca'], [APP_CLI])
+export async function fetchLooks(allowed: () => Promise<boolean> = async () => false): Promise<Map<string, ProjectLook>> {
+  const remote = await allowed()
+  const cli = findOrcaCli()
   if (!cli) return Promise.resolve(new Map())
   return new Promise((resolve) => {
     execFile(
       cli,
       ['project', 'list', '--json'],
-      { timeout: TIMEOUT_MS, maxBuffer: MAX_BUFFER, env: childEnv() },
+      { timeout: TIMEOUT_MS, maxBuffer: MAX_BUFFER, env: childEnv(), windowsHide: true },
       (error, stdout) => {
         if (error) return resolve(new Map())
         const looks = parseLooks(stdout, remote)
         if (!remote) return resolve(looks)
-        inlineRemoteIcons(looks).then(
+        inlineRemoteIcons(looks, allowed).then(
           () => resolve(looks),
           () => resolve(new Map())
         )

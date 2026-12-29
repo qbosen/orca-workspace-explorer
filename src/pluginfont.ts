@@ -1,15 +1,20 @@
 // Files of a font a plugin contributes. Orca loads such fonts into its own window only, so a panel
 // frame cannot see them: the worker reads the files from the plugin's folder and the panel declares them.
-import { pluginBytes, pluginJson } from './plugin-files'
+import { pluginBytes, pluginJson, findPluginRoot, record, type ReadJson } from './plugin-files'
 import { homedir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
-import { findPluginRoot, PLUGINS_DIR, record, type ReadJson } from './apptheme'
+import { isAbsolute, join, resolve, sep } from 'node:path'
 import { parseFontAlias } from './fontalias'
 import type { FontFace } from './types'
 
 const MIME: Record<string, string> = { woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf' }
 /** One face per reply: the host caps what crosses the bridge, and a regular face is about 50 KB. */
 const MAX_FACE_BYTES = 150_000
+
+/** Installed fonts belong to the running profile, including non-default installs. */
+export function fontPluginsDir(profile = process.env.ORCA_USER_DATA_PATH, platform = process.platform): string {
+  if (profile && isAbsolute(profile)) return join(profile, 'plugins')
+  return platform === 'darwin' ? join(homedir(), 'Library', 'Application Support', 'orca', 'plugins') : ''
+}
 
 /** Match the file extension to a bounded font container, not just a MIME hint. */
 export function fontContainer(bytes: Uint8Array, mime: string): boolean {
@@ -46,12 +51,12 @@ export function fontContainer(bytes: Uint8Array, mime: string): boolean {
 export async function readFontFace(
   alias: string,
   index: number,
-  pluginsDir: string = join(homedir(), PLUGINS_DIR),
+  pluginsDir: string = fontPluginsDir(),
   readJson: ReadJson = pluginJson(pluginsDir),
   readBytes = (file: string) => pluginBytes(pluginsDir, file, MAX_FACE_BYTES)
 ): Promise<{ total: number; face: FontFace | null } | null> {
   const parsed = parseFontAlias(alias)
-  if (!parsed) return null
+  if (!parsed || !pluginsDir) return null
   const root = await findPluginRoot(pluginsDir, parsed.pluginKey, readJson)
   if (!root) return null
   const fonts = record(record(await readJson(join(root, 'orca-plugin.json')))?.contributes)?.fonts

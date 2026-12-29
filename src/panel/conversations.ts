@@ -54,7 +54,7 @@ function visitBotSessions(bot: Item, accept: (item: Item, workspace?: Item) => v
 // bots and a project can all lead to the same conversation without adding rows.
 export function conversations(index: SessionIndex): Conversation[] {
   const unique = new Map<string, Conversation>()
-  const botNames = new Map(index.bots.map(bot => [bot.key, bot.label]))
+  const threads = new Map(index.threads.map(item => [entryKey(item), item]))
   function add(item: Item, source: Conversation['source'], owner?: Item) {
     const key = entryKey(item)
     let row = unique.get(key)
@@ -64,14 +64,7 @@ export function conversations(index: SessionIndex): Conversation[] {
     } else if ((item.at ?? 0) > (row.item.at ?? 0)) {
       row.item = { ...row.item, at: item.at }
     }
-    if (source === '项目' && row.source !== source) {
-      row.alsoProject = true
-      // A dispatched pane keeps both its confirmed bot and project context.
-      if (row.source === 'Bot' && row.item.key === item.key && row.item.botKey && item.detail) {
-        const name = botNames.get(row.item.botKey)
-        if (name) row.item = { ...row.item, detail: name + ' · ' + item.detail }
-      }
-    }
+    if (source === '项目' && row.source !== source) row.alsoProject = true
     if (owner) row.owners.add(owner.key)
     return row
   }
@@ -97,8 +90,15 @@ export function conversations(index: SessionIndex): Conversation[] {
         shortcuts.push({ item, bot, workspace })
         return
       }
-      const detail = [bot.label, workspace?.label, bot.server].filter(Boolean).join(' · ')
-      add({ ...item, botKey: bot.key, detail }, 'Bot', bot)
+      // A dispatched pane keeps its own target but shares the conversation's
+      // unread mark. A direct Bot chat has its own read state.
+      const thread = item.botKey ? threads.get(entryKey(item)) : undefined
+      const detail = thread?.key === item.key && !thread.floating && thread.detail
+        ? bot.label + ' · ' + thread.detail
+        : [bot.label, workspace?.label, bot.server].filter(Boolean).join(' · ')
+      const chat = { ...item, botKey: bot.key, detail }
+      if (thread?.unread) chat.unread = true
+      add(chat, 'Bot', bot)
     })
   }
   for (const thread of index.threads) add(thread, thread.floating ? 'Floating' : '项目')
@@ -106,15 +106,30 @@ export function conversations(index: SessionIndex): Conversation[] {
     const row = unique.get(entryKey(item))
     if (row) {
       row.owners.add(bot.key)
-      // The canonical project row was copied before worker ownership was resolved.
-      if (item.botConflict && row.item.key === item.key && !row.item.botConflict)
-        row.item = { ...row.item, botConflict: true }
     } else {
       // A partial feed or a disputed worker can have only the pane copy.
       add({ ...item, detail: workspace?.label ?? item.detail }, item.floating ? 'Floating' : '项目', bot)
     }
   }
   return [...unique.values()].sort((a, b) => (b.item.at ?? 0) - (a.item.at ?? 0))
+}
+
+// Build all views of one inventory at the same time, even when row drawing is deferred.
+export function conversationFeed(index: SessionIndex | null) {
+  const rows = index ? conversations(index) : []
+  const countsByBot = new Map((index?.bots ?? []).map(bot => [bot.key, botCount([bot])]))
+  const ownerItems = new Map<string, Item[]>()
+  const lookup = new Map<string, Item>()
+  for (const row of rows) {
+    lookup.set(entryKey(row.item), row.item)
+    for (const key of row.owners) {
+      const items = ownerItems.get(key) ?? []
+      items.push(row.item)
+      ownerItems.set(key, items)
+    }
+  }
+  if (index) for (const owner of [...index.bots, ...index.groups]) lookup.set(entryKey(owner), owner)
+  return { index, rows, countsByBot, ownerItems, lookup }
 }
 
 export function forOwners(feed: Conversation[], owners: Item[]) {

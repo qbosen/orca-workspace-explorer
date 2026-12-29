@@ -41,5 +41,6 @@ test('parseOrcaJsonError extracts error.message from stdout even on exit 0 or em
   assert.equal(parseOrcaJsonError(jsonErr, '', new Error('Command failed'), 'fallback'), 'Worktree has uncommitted changes')
   assert.equal(parseOrcaJsonError(jsonErr, '', null, 'fallback'), 'Worktree has uncommitted changes')
   assert.equal(parseOrcaJsonError('{"ok":true}', '', null, 'fallback'), null)
+  for (const reply of ['', '{}', 'invalid']) assert.equal(parseOrcaJsonError(reply, '', null, 'fallback'), 'fallback')
   assert.equal(parseOrcaJsonError('', 'some stderr', new Error('Command failed'), 'fallback'), 'some stderr')
 })

@@ -4,29 +4,8 @@ import { generateLetters, PALETTE } from '../repo-mark'
 import { icon, projectIcon } from './icons'
 import { markColors } from './mark'
 import { MASCOTS } from './mascot-data'
-import { drawThumbnail } from './thumbs'
 
 type ProjectMark = Pick<WorkspaceNode, 'key' | 'label' | 'icon' | 'color'>
-
-type Upload = {
-  version: string
-  thumbnail?: string
-  loading?: Promise<string | null>
-  retryAt?: number
-}
-
-// Fetch each local upload once per version. The panel keeps only the small result.
-// A failed image never blocks the inventory, navigation or a later revision.
-async function thumbnail(key: string, version: string): Promise<string | null> {
-  let png = ''
-  for (let i = 0; i < 5; i++) {
-    const chunk = await orca.plugin.request('sessions.avatar', { key, version, offset: png.length })
-    if (!chunk || !chunk.data || chunk.data.length > 640 * 1024) return null
-    png += chunk.data
-    if (!chunk.more) return drawThumbnail('data:image/png;base64,' + png)
-  }
-  return null
-}
 
 function color(key: string) {
   let id = 0
@@ -50,23 +29,6 @@ export class SessionAvatars {
   private bots = new Map<string, Item>()
   private projects = new Map<string, ProjectMark>()
   private rooms = new Map<string, Item[]>()
-  private uploads = new Map<string, Upload>()
-  private queue: (() => void)[] = []
-  private loading = 0
-
-  refresh(bots: Item[]) {
-    const current = new Map(bots.map((bot) => [bot.key, bot.avatar]))
-    let retry = false
-    for (const [key, upload] of this.uploads) {
-      if (current.get(key) !== upload.version) this.uploads.delete(key)
-      else if (upload.retryAt && upload.retryAt <= Date.now()) {
-        this.uploads.delete(key)
-        retry = true
-      }
-    }
-    return retry
-  }
-
   // Only local workspace roots are joined to the SDK tree. A linked checkout
   // inherits its parent's mark even when that project is folded or hidden.
   index(index: SessionIndex, nodes: TreeNode[]) {
@@ -103,21 +65,6 @@ export class SessionAvatars {
     }
   }
 
-  private async load(key: string, upload: Upload) {
-    if (this.loading >= 3) await new Promise<void>((resolve) => this.queue.push(resolve))
-    this.loading++
-    try {
-      if (this.uploads.get(key) !== upload) return null
-      const src = await thumbnail(key, upload.version).catch(() => null)
-      if (src) upload.thumbnail = src
-      else upload.retryAt = Date.now() + 60_000
-      return src
-    } finally {
-      this.loading--
-      this.queue.shift()?.()
-    }
-  }
-
   private bot(bot: Item) {
     const face = document.createElement('span')
     face.className = 'bot-face'
@@ -132,18 +79,6 @@ export class SessionAvatars {
     if (avatar?.startsWith('mascot:')) {
       const id = avatar.slice(7)
       if (Object.hasOwn(MASCOTS, id)) picture(face, MASCOTS[id])
-    } else if (avatar?.startsWith('upload:')) {
-      let upload = this.uploads.get(bot.key)
-      if (!upload || upload.version !== avatar) {
-        upload = { version: avatar }
-        this.uploads.set(bot.key, upload)
-        upload.loading = this.load(bot.key, upload)
-      }
-      if (upload.thumbnail) picture(face, upload.thumbnail)
-      else if (!upload.retryAt)
-        void upload.loading?.then((src) => {
-          if (src && face.isConnected && this.uploads.get(bot.key) === upload) picture(face, src)
-        })
     } else if (avatar) {
       face.textContent = avatar
       face.classList.add('emoji')

@@ -2,7 +2,6 @@ import { assert, test } from 'orca/testing'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createThemeReader } from './apptheme'
 import { GEIST_URL } from './panel/font-data'
 import { readFontFace } from './pluginfont'
 import { pluginBytes } from './plugin-files'
@@ -38,16 +37,14 @@ test('real plugin files are bounded and symlinks cannot escape the locked versio
     await writeFile(join(dir, 'outside.woff2'), bytes)
     await writeFile(join(root, 'real.woff2'), bytes)
     await symlink(join(dir, 'outside.woff2'), join(root, 'linked.woff2'))
-    const read = createThemeReader(plugins)
-    assert.deepEqual(await read('plugin:test.demo/ok'), { color: '#123456' })
-    assert.equal(await read('plugin:test.demo/bad'), null)
+    assert.equal(await pluginBytes(plugins, join(root, 'escape/theme.json'), 1024), null)
     assert.equal((await readFontFace('Sample (test.demo)', 0, plugins))?.face, null)
     assert.equal((await readFontFace('Sample (test.demo)', 1, plugins))?.face?.mime, 'font/woff2')
     assert.equal(await pluginBytes(plugins, join(root, 'real.woff2'), 128), null)
     assert.equal(await pluginBytes(plugins, join(root, 'theme.json'), 8), null)
     await rm(join(root, 'orca-plugin.json'))
     await symlink(join(dir, 'theme.json'), join(root, 'orca-plugin.json'))
-    assert.equal(await read('plugin:test.demo/ok'), null)
+    assert.equal(await pluginBytes(plugins, join(root, 'orca-plugin.json'), 1024), null)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

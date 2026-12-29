@@ -1,4 +1,4 @@
-// User-made project groups: pure state helpers, parsing, pruning, creation, editing, and ungrouping. No DOM.
+// User-made project groups: pure state helpers, parsing, creation, editing, and ungrouping. No DOM.
 import { normalizeGroupColor, rowGroupColor } from './group-color'
 import { canonicalHiddenKey } from './hidden'
 import type { ManualOrder } from './manual-order'
@@ -214,20 +214,6 @@ export function moveProjectToGroup(
     if (remaining.length > 0) result.push({ ...group, projects: remaining })
   }
   return result
-}
-
-/** Drops project keys no longer present in the tree and deletes groups left empty. Returns `null` when unchanged. */
-export function pruneGroups(groups: readonly UserGroup[], presentProjectKeys: ReadonlySet<string>): UserGroup[] | null {
-  if (groups.length === 0) return null
-  let changed = false
-  const kept: UserGroup[] = []
-  for (const group of groups) {
-    const projects = group.projects.filter((key) => presentProjectKeys.has(key))
-    if (projects.length !== group.projects.length) changed = true
-    if (projects.length > 0) kept.push(projects.length === group.projects.length ? group : { ...group, projects })
-    else changed = true
-  }
-  return changed ? kept : null
 }
 
 /**

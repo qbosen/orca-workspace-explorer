@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict')
 const { mountPanel, withBrowser, selectConversationTab } = require('./panel-harness.cjs')
 const home = 'folder:local',
-  room = 'folder:room',
+
   repo = 'repo::/test/repo',
   branch = 'repo::/test/branch',
   other = 'docs::/test/docs'
@@ -38,36 +38,26 @@ function fixture() {
       { worktreeId: repo, identity: { key: 'main' } },
       { worktreeId: branch, identity: { key: 'feature' } },
       { worktreeId: other, identity: { key: 'docs' } },
-      { worktreeId: home, botHome: true }
+      { worktreeId: home, botHome: true, bot: 'Local' }
     ],
     bots: [
       {
         id: 'bot',
         name: 'Local',
         agent: 'pi',
-        folderWorkspaceId: 'local',
-        workspaceChats: { [branch]: 'b' },
+
         chats: [
           { chatId: 'a', title: 'Private', live: 'idle' },
           { chatId: 'b', title: 'Twin', live: 'replying' },
           { chatId: 'old', title: 'Restore', closed: true },
-          { chatId: 'member', title: 'Member' }
+          { chatId: 'bot-group-member-1', title: 'Member' }
         ]
       }
     ],
-    folders: [{ id: 'team', keys: ['local/bot'], name: 'Team', folded: false }],
-    groups: [
-      {
-        id: 'room-id',
-        name: 'Design',
-        folderWorkspaceId: 'room',
-        members: [{ botId: 'bot', sessionId: 'member' }],
-        threads: [{ id: 'topic-id', title: 'Topic', members: [{ botId: 'bot', sessionId: 'topic-member' }] }]
-      }
-    ],
+
     terminals: [
-      { handle: 'left-handle', worktreeId: branch, tabId: 'split', leafId: 'left', connected: true },
-      { handle: 'stale-handle', worktreeId: branch, tabId: 'split', leafId: 'right', connected: false }
+      { handle: 'left-handle', worktreeId: branch, tabId: 'split', leafId: 'left', paneTitle: 'Pane left', connected: true },
+      { handle: 'stale-handle', worktreeId: branch, tabId: 'split', leafId: 'right', paneTitle: 'Pane right', connected: false }
     ],
     agents: [
       { kind: 'chat', worktreeId: other, orcaSessionId: 'hidden', title: 'Without tab', state: 'idle' },
@@ -83,7 +73,7 @@ function fixture() {
           ...chat('second', 'Linked chat'),
           chatStatus: { state: 'working', children: [{ id: 'step', name: 'Read-only child', state: 'working' }] }
         },
-        { type: 'file', id: 'file', title: 'notes.md' },
+        { type: 'file', id: 'file', title: 'notes.md', mode: 'edit', relativePath: 'docs/notes.md' },
         { type: 'browser', id: 'browser', title: 'Web preview' },
         ...['left', 'right'].map((side) => ({
           id: 'split::' + side,
@@ -118,7 +108,20 @@ function fixture() {
     if (method === 'workspace.readContext') return { workspaceId: ui.workspace }
     if (method === 'workspace.open') {
       record('open', p.workspaceId)
-      ui.workspace = p.workspaceId
+      if (controls.refuse === 'open-result') return { opened: false }
+      if (!controls.stale) {
+        ui.workspace = p.workspaceId
+        const s = inventory.snapshots.find(frame => identity(frame.worktree) === p.workspaceId)
+        if (s?.tabs.some(t => t.id === s.activeTabId)) select(s.worktree, s.activeTabId)
+      }
+      return { opened: true }
+    }
+    if (method === 'editor.open') {
+      record('file', p.workspaceId, p.path)
+      if (controls.stale) return { opened: false }
+      assert.equal(p.workspaceId, linked)
+      assert.equal(p.path, 'docs/notes.md')
+      select(branch, 'file')
       return { opened: true }
     }
     if (method === 'terminal.focus') {
@@ -140,48 +143,27 @@ function fixture() {
     }
     throw Error('Unexpected SDK ' + method)
   }
-  async function rpc(method, p) {
-    if (method === 'bots.chats.open') {
-      record('private', p.bot, p.chatId, p.focus)
-      const id = p.chatId === 'old' ? 'successor' : p.chatId
-      if (!snapshot(home).tabs.some((t) => t.sessionId === id)) snapshot(home).tabs.push(chat(id, 'Restore'))
-      if (!controls.stale) select(home, 'tab-' + id)
-      return { chatId: p.chatId, sessionId: id, focused: true }
-    }
-    if (method === 'session.tabs.activate') {
-      const w = p.worktree.replace(/^id:/, '')
-      record('tab', w, p.tabId, p.leafId ?? null, p.navigation)
-      const s = snapshot(w)
-      const tab = s.tabs.find((t) => t.id === p.tabId)
-      if (!controls.stale && (tab.type !== 'agent-session' || ui.workspace === identity(w))) select(w, p.tabId)
-      return s
-    }
-    if (method === 'agentSession.reveal') {
-      record('restore', p.sessionId)
-      // Publishing a tab changes the host inventory, not the selected desktop chat.
-      if (!controls.stale && !snapshot(other).tabs.some((t) => t.sessionId === p.sessionId))
-        snapshot(other).tabs.push(chat(p.sessionId, 'Restored'))
-      return { ok: true, sessionId: controls.stale ? 'wrong' : p.sessionId, workspaceId: other }
-    }
-    if (method === 'layout.apply') {
-      const cmd = p.command
-      record('room', cmd.type, cmd.workspace, cmd.botGroupId)
-      if (controls.wrongRoom) return { ok: false }
-      if (controls.roomWait) await controls.roomWait
-      ui.tab = 'room-' + cmd.botGroupId
-      return { ok: true, result: { tabId: ui.tab } }
-    }
-    throw Error('Unexpected RPC ' + method)
-  }
+
   async function cli(args) {
     const [scope, action, verb] = args
-    if (scope === 'bot' && action === 'list') return { bots: [{ id: 'bot', name: 'Remote', server: { on: 'lab' } }] }
+    if (scope === 'bot' && action === 'list') return {
+      bots: [...inventory.bots.map(({ id, name, agent }) => ({ id, name, agent })), { id: 'bot', name: 'Remote', server: { on: 'lab' } }]
+    }
     if (scope === 'environment') return { environments: [{ id: 'paired', name: 'lab' }] }
-    assert.equal(args.at(-1), 'lab')
+    if (scope === 'bot' && action === 'chats' && verb === 'open' && args.at(-1) === 'local') {
+      const chatId = args[3]
+      assert.deepEqual(args, ['bot', 'chats', 'open', chatId, '--bot', 'bot', '--focus', '--environment', 'local'])
+      record('private', 'bot', chatId, true)
+      const id = chatId === 'old' ? 'successor' : chatId
+      if (!snapshot(home).tabs.some((t) => t.sessionId === id)) snapshot(home).tabs.push(chat(id, 'Restore'))
+      if (!controls.stale) select(home, 'tab-' + id)
+      return { chatId, sessionId: id, focused: true }
+    }
+    assert.equal(args.at(-1), 'paired')
     if (action === 'chats' && verb === 'open') {
       record('remote', ...args)
       ui.remote = args[3]
-      return { focused: true }
+      return { focused: true, chatId: args[3], sessionId: args[3] }
     }
     if (action === 'chats') return { chats: [{ id: 'b', title: 'Twin' }] }
     if (scope === 'worktree') return { worktrees: [] }
@@ -198,8 +180,9 @@ function fixture() {
       inventory.workspaces.find((w) => w.id === args[0]).status = { state: 'idle', unread: args[1] }
   }
   return {
+
     host,
-    rpc,
+
     cli,
     effect,
     inventory,
@@ -219,7 +202,7 @@ function fixture() {
 async function run(browser) {
   const f = fixture()
   Object.assign(f.inventory.worktrees.find(w => w.worktreeId === branch), {
-    repo: 'App', branch: 'refs/heads/topic', displayName: 'Feature'
+    botOwner: { botId: 'bot' }, repo: 'App', branch: 'refs/heads/topic', displayName: 'Feature'
   })
   const { page, invoke, button, row, open, close, emit, store } = await mountPanel(browser, f)
   const { ui, actions, controls } = f
@@ -239,9 +222,7 @@ async function run(browser) {
     assert.deepEqual(actions.splice(0), expected, label)
     tests++
   }
-  async function ok() {
-    assert.equal(await footer.isVisible(), false, await footer.innerText())
-  }
+
   async function error(pattern) {
     await footer.waitFor({ state: 'visible' })
     assert.match(await footer.innerText(), pattern)
@@ -249,13 +230,12 @@ async function run(browser) {
   }
   await line('Private').waitFor()
   const detail = (name, scope) => line(name, scope).locator('.session-detail').textContent()
-  assert.equal(await detail('Linked chat'), 'App · topic')
+  assert.equal(await detail('Linked chat'), 'Local · App · topic')
   assert.equal(await detail('Private'), 'Local')
-  await button('查看 Team 的对话', directory).click()
+  await button('查看 lab 的对话', directory).click()
   assert.equal(await row('Twin').count(), 1)
   assert.equal(await line('Main chat').count(), 0)
-  assert.equal(await line('Linked chat').count(), 1)
-  assert.equal(await detail('Linked chat'), 'App · topic')
+  assert.equal(await line('Linked chat').count(), 0)
   verify('folder filters only')
   await button('取消对话筛选').click()
   await open(button('Local', directory))
@@ -267,56 +247,48 @@ async function run(browser) {
   await open(line('Twin'))
   assert.equal(ui.chat, 'b')
   verify('local same-title chat', ['private', 'bot', 'b', true])
-  await ok()
+  await error(/已请求打开机器人对话/)
+  assert.match(await line('Linked chat').getAttribute('aria-description'), /打开所属工作区/)
   await open(line('Linked chat'))
   assert.equal(ui.workspace, linked)
-  assert.equal(ui.chat, 'second')
-  verify('linked Bot project', ['open', linked], ['tab', branch, 'tab-second', null, 'host'])
-  await ok()
+  assert.equal(ui.chat, 'first')
+  verify('linked Bot project opens the workspace only', ['open', linked])
+  await error(/已打开所属工作区/)
   await button('收藏 Linked chat', feed).click()
   await open(line('Restore'))
   assert.equal(ui.chat, 'successor')
   verify('closed private chat', ['private', 'bot', 'old', true])
-  await ok()
+  await error(/已请求打开机器人对话/)
   await button('取消对话筛选').click()
   await source('机器人')
-  assert.equal(await line('Linked chat').count(), 0)
+  assert.equal(await line('Linked chat').count(), 1)
   assert.equal(await line('Twin').count(), 2)
   await open(row('Twin').filter({ hasText: 'Remote' }).locator('.session-item'))
   assert.equal(ui.remote, 'b')
   assert.equal(ui.chat, 'successor')
-  verify('paired selector', ['remote', 'bot', 'chats', 'open', 'b', '--bot', 'bot', '--focus', '--environment', 'lab'])
+  verify('paired selector', ['remote', 'bot', 'chats', 'open', 'b', '--bot', 'bot', '--focus', '--environment', 'paired'])
   await favTab.click()
-  assert.equal(await detail('Linked chat', fav), 'App · topic')
+  assert.equal(await detail('Linked chat', fav), 'Local · App · topic')
   await invoke('sessions.open', () => line('Linked chat', fav).press('Enter'))
   assert.equal(ui.workspace, linked)
-  assert.equal(ui.chat, 'second')
-  verify('keyboard favorite', ['open', linked], ['tab', branch, 'tab-second', null, 'host'])
+  assert.equal(ui.chat, 'first')
+  verify('keyboard favorite opens the workspace only', ['open', linked])
+  await error(/已打开所属工作区/)
   await homeTab.click()
   await source('项目')
-  assert.equal(await detail('Linked chat'), 'App · topic')
+  assert.equal(await line('Linked chat').count(), 0)
   await open(line('Main chat'))
   assert.equal(ui.chat, 'm')
-  verify('project workspace', ['open', primary], ['tab', repo, 'tab-m', null, 'host'])
+  verify('project workspace', ['open', primary])
+  await error(/已打开所属工作区/)
   await open(line('Without tab'))
-  assert.equal(ui.chat, 'hidden')
-  verify('tabless chat', ['restore', 'hidden'], ['open', docs], ['tab', other, 'tab-hidden', null, 'host'])
+  assert.equal(ui.chat, 'd')
+  verify('tabless chat never creates a new tab', ['open', docs])
+  await error(/已打开所属工作区/)
   await source('群聊')
-  await open(line('Design'))
-  assert.equal(ui.workspace, room)
-  assert.equal(ui.tab, 'room-room-id')
-  verify('group', ['room', 'openRoomTab', room, 'room-id'], ['open', room])
-  await open(line('Topic'))
-  assert.equal(ui.tab, 'room-topic-id')
-  verify('topic', ['room', 'openRoomTab', room, 'topic-id'], ['open', room])
-  await button('展开 Topic', feed).click()
-  await open(line('Local'))
-  verify('member opens containing topic', ['room', 'openRoomTab', room, 'topic-id'], ['open', room])
-  controls.wrongRoom = true
-  await open(line('Design'))
-  await error(/群聊/)
-  verify('refused room does not navigate', ['room', 'openRoomTab', room, 'room-id'])
-  controls.wrongRoom = false
+  assert.equal(await line('Design').count(), 0)
+  assert.equal(await line('Member').count(), 0)
+  verify('no inferred group navigation')
   await source('全部')
   const feature = treeRow(linked)
   await feature.locator('.inline-toggle').click()
@@ -328,15 +300,11 @@ async function run(browser) {
   await open(line('Pane left', tabs))
   assert.equal(ui.leaf, 'left')
   verify('live split handle', ['focus', 'left-handle'])
-  await open(line('Pane right', tabs))
-  assert.equal(ui.leaf, 'right')
-  verify('disconnected split leaf', ['tab', branch, 'split::right', 'right', 'host'])
-  await open(line('notes.md', tabs))
-  assert.equal(ui.tab, 'file')
-  verify('file', ['tab', branch, 'file', null, 'host'])
-  await open(line('Web preview', tabs))
-  assert.equal(ui.tab, 'browser')
-  verify('browser', ['tab', branch, 'browser', null, 'host'])
+  assert.ok(await line('Pane right', tabs).isDisabled())
+  assert.equal(ui.leaf, 'left')
+  assert.equal(await line('notes.md', tabs).count(), 0)
+  assert.equal(await line('Web preview', tabs).count(), 0)
+  verify('disconnected handles and unlisted tabs remain untouched')
   console.log('Panel destinations passed:', tests)
   await close()
 }
@@ -361,6 +329,12 @@ async function refusalTests(browser) {
     failures.push('rejected workspace marked current')
   assert.equal(ui.workspace, docs)
   assert.deepEqual(actions.splice(0), [['open', linked]])
+  controls.refuse = 'open-result'
+  await invoke('workspace.open', () => treeRow(linked).locator('.label').click())
+  await needsFeedback('negative workspace reply treated as success', 'Orca 未确认打开工作区')
+  assert.ok(await treeRow(docs).evaluate(el => el.classList.contains('current')))
+  assert.equal(ui.workspace, docs)
+  assert.deepEqual(actions.splice(0), [['open', linked]])
   controls.refuse = 'focus-result'
   await treeRow(linked).click({ button: 'right' })
   await page.getByRole('menuitem', { name: '新建标签页' }).click()
@@ -373,46 +347,42 @@ async function refusalTests(browser) {
   controls.refuse = null
   controls.stale = true
   await open(row('Without tab').locator('.session-item'))
-  await needsFeedback('wrong session id returned by reveal', '会话或工作区与目标不符')
-  assert.deepEqual(actions.splice(0), [['restore', 'hidden']])
-  await treeRow(linked).locator('.inline-toggle').click()
-  const tabs = projects.locator('.session-branch')
-  await open(row('notes.md', tabs).locator('.session-item'))
-  assert.equal(f.snapshot(branch).activeTabId, 'tab-first')
-  await needsFeedback('unchanged file selection', '原标签或分屏')
-  assert.deepEqual(actions.splice(0), [['tab', branch, 'file', null, 'host']])
+  await needsFeedback('workspace-only guidance', '已打开所属工作区')
+  assert.deepEqual(actions.splice(0), [])
+
   await open(row('Private').locator('.session-item'))
   assert.equal(ui.workspace, docs)
-  await needsFeedback('Bot focused true while its workspace is not active', '尚未确认目标工作区')
+  await needsFeedback('Bot focused true while its workspace is not active', '已请求打开机器人对话')
   assert.deepEqual(actions.splice(0), [['private', 'bot', 'a', true]])
   controls.stale = false
-  let resumeRoom
-  const startedCount = calls.filter(([name]) => name === 'sessions.open').length
-  controls.roomWait = new Promise((ok) => {
-    resumeRoom = ok
-  })
-  await row('Design').locator('.session-item').click()
-  assert.equal(calls.filter(([name]) => name === 'sessions.open').length, startedCount + 1)
-  const started = actions.splice(0)
-  assert.deepEqual(started, [['room', 'openRoomTab', room, 'room-id']])
-  await invoke('workspace.open', () =>
-    treeRow(primary + ':primary')
-      .locator('.label')
-      .click()
-  )
-  const oldCount = await page.evaluate(() => done['sessions.open'])
-  resumeRoom()
-  await page.waitForFunction((n) => done['sessions.open'] === n + 1, oldCount)
-  if (ui.workspace !== primary) failures.push('late room response stole the newer project selection')
-  assert.deepEqual(actions.splice(0), [['open', primary]])
-  const current = f.snapshot(branch).tabs.find((t) => t.sessionId === 'second')
-  current.sessionId = 'reused'
-  await open(row('Linked chat').locator('.session-item'))
-  await needsFeedback('reused tab', '原对话标签已关闭或变更')
-  assert.deepEqual(actions, [])
+  controls.refuse = 'private'
+  await open(row('Private').locator('.session-item'))
+  await needsFeedback('Bot failure', 'Orca CLI 未确认操作')
+  assert.deepEqual(actions.splice(0), [['private', 'bot', 'a', true]])
   await close()
   assert.deepEqual(failures, [])
   console.log('Refusals and stale destinations passed')
+}
+
+async function platformFallbacks(browser) {
+  for (const platform of ['win32', 'linux']) {
+    const f = fixture()
+    f.platform = platform
+    const { page, close, button } = await mountPanel(browser, f, 340)
+    await page.waitForFunction(() => done['access.platform'])
+    const main = page.getByRole('tree', { name: '项目', exact: true }).locator('.row[data-key="ws:' + primary + '"]')
+    await main.click({ button: 'right' })
+    const create = page.getByRole('menuitem', { name: '新建工作区', exact: true })
+    assert.equal(await create.count(), 0)
+    await page.keyboard.press('Escape')
+    await button('新建…').click()
+    assert.equal(await create.count(), 0)
+    await assert.rejects(() => page.evaluate(() => orca.plugin.request('worktree.new', { confirmed: true })))
+    assert.deepEqual(f.actions, [], platform + ' changed the project or sent a key')
+    assert.equal(f.ui.workspace, docs)
+    await close()
+  }
+  console.log('Windows and Linux simulated workers skip macOS theme and shortcut actions')
 }
 
 async function controlsTest(browser) {
@@ -452,12 +422,36 @@ async function controlsTest(browser) {
   assert.equal(await tree.locator('.selected').getAttribute('data-key'), 'ws:' + docs)
   await invoke('workspace.open', () => page.keyboard.press('Enter'))
   check(['open', docs])
+  assert.equal(await tree.locator('.current').getAttribute('data-key'), 'ws:' + docs)
   await event(docs)
   await button('清空主面板搜索').click()
   assert.equal(await tree.locator('.current').getAttribute('data-key'), 'ws:' + docs)
   await context(main, '新建工作区')
-  await page.waitForFunction(() => done['worktree.new'] === 1)
+  const consent = page.getByRole('alertdialog', { name: '打开新建工作区窗口？' })
+  assert.match(await consent.innerText(), /在这里取消不会切换/)
+  assert.match(await consent.innerText(), /已切换的工作区会保留/)
+  assert.ok(await button('取消', consent).evaluate(el => el === document.activeElement))
+  await page.keyboard.press('Enter')
+  check()
+  // An accepted switch that never reaches the project must not send a key.
+  f.controls.stale = true
+  await context(main, '新建工作区')
+  await invoke('worktree.new', () => button('允许本次操作', consent).click())
+  check(['open', primary])
+  assert.match(await page.locator('.footer-text').innerText(), /未发送快捷键/)
+  f.controls.stale = false
+  await context(main, '新建工作区')
+  await invoke('worktree.new', () => button('允许本次操作', consent).click())
   check(['open', primary], ['dialog'])
+  await button('新建…').click()
+  await menu('新建工作区').click()
+  assert.doesNotMatch(await consent.innerText(), /先切到所选项目/)
+  await button('取消', consent).click()
+  check()
+  await button('新建…').click()
+  await menu('新建工作区').click()
+  await invoke('worktree.new', () => button('允许本次操作', consent).click())
+  check(['dialog'])
   await button('新建…').click()
   await menu('新建标签页').click()
   await page.getByRole('menuitem', { name: '项目 · Guides' }).click()
@@ -556,6 +550,81 @@ async function controlsTest(browser) {
   await close()
 }
 
+async function retiredAccessTest(browser) {
+  const f = fixture()
+  const stale = 'entry:' + JSON.stringify(['', 'room', 'room-id', 'topic-id'])
+  f.settings = {
+    'nativeThreads:v1': true, 'localAccess:v1': { tabs: true, links: true, profiles: true, sidebar: true },
+    'sidebar:v1': { light: { background: '#123456', accent: '#456789' }, dark: null },
+    'favorites:v1': [stale]
+  }
+  const { page, calls, store, button, close } = await mountPanel(browser, f, 260)
+  await page.getByRole('tab', { name: '收藏' }).click()
+  assert.ok(await button('暂不可用的收藏').isDisabled())
+  assert.deepEqual(store['favorites:v1'], [stale])
+  await button('显示设置').click()
+  assert.equal(await button('本机补充数据').count(), 0)
+  await page.keyboard.press('Escape')
+  await button('对话设置').click()
+  assert.equal(await page.getByRole('switch', { name: '浮动对话定位' }).count(), 0)
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--panel-bg')), '')
+  assert.ok(!calls.some(([name]) => ['sessions.avatar', 'theme.get', 'access.update'].includes(name)))
+  assert.deepEqual(f.actions, [])
+  await close()
+  console.log('Retired grants are inert and unavailable favorites retain their keys')
+}
+
+async function refreshRaces(browser) {
+  const f = fixture()
+  const oldTree = Promise.withResolvers()
+
+  const oldTitle = Promise.withResolvers()
+  let trees = 0
+  f.projectList = () => ++trees === 2 ? oldTree.promise : { projects: f.inventory.projects }
+
+  f.settings = { 'agents:v1': [{ id: 'retired', name: 'Retired' }], 'display:v1': { detail: 'title' } }
+  f.installed = async () => []
+  f.host = async name => {
+    assert.equal(name, 'agents.list')
+    return oldTitle.promise
+  }
+  const { page, calls, emit, store, close } = await mountPanel(browser, f)
+  await page.clock.install()
+  await page.waitForFunction(() => done['agents.installed'])
+  assert.deepEqual(store['agents:v1'], [])
+  await emit('agent.status.changed', { workspaceListId: docs, title: 'Latest status' })
+  await page.getByText('Latest status').waitFor()
+  oldTitle.resolve({ agents: [{ title: 'Older title' }] })
+  await page.waitForFunction(() => done['agents.text'])
+  assert.equal(await page.getByText('Latest status').count(), 1)
+
+  await page.clock.runFor(400)
+  await page.waitForFunction(() => done['tree.load'] === 1)
+  await emit('tree.changed', {})
+  await page.clock.runFor(400)
+  await page.waitForFunction(() => done['tree.load'] === 2)
+  oldTree.reject(new Error('Outdated failure'))
+  await page.waitForFunction(() => done['tree.load'] === 3)
+  assert.equal(await page.locator('.footer.error').count(), 0)
+
+  await emit('theme', {})
+  assert.ok(!calls.some(([name]) => name === 'theme.get'))
+
+  const visible = hidden => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, hidden)
+  await visible(true)
+  const before = calls.length
+  await emit('agent.status.changed', { workspaceListId: docs, title: 'Hidden' })
+  await page.clock.runFor(30500)
+  assert.deepEqual(calls.slice(before).filter(([name]) => ['agents.text', 'tree.load', 'sessions.load'].includes(name)), [])
+  await visible(false)
+  await page.clock.runFor(2700)
+  await page.waitForFunction(() => done['tree.load'] === 4 && done['sessions.load'] === 2)
+  await close()
+}
+
 async function refreshTests(browser) {
   const f = fixture()
   const { page, row, open, button, close, invoke, emit, store } = await mountPanel(browser, f, 260)
@@ -580,7 +649,8 @@ async function refreshTests(browser) {
   assert.equal(await row('Linked chat', feed).count(), 0)
   assert.deepEqual(store['favorites:v1'], saved)
   await open(row('Changed title', fav).locator('.session-item'))
-  assert.equal(f.ui.chat, 'second')
+  assert.equal(f.ui.workspace, linked)
+  assert.equal(f.ui.chat, 'first')
   await page.getByRole('tab', { name: '主面板' }).click()
   assert.notEqual(await linkedCount.innerText(), countBefore)
   await page.getByRole('tab', { name: '收藏' }).click()
@@ -596,12 +666,9 @@ async function refreshTests(browser) {
   await row('Changed title', fav).waitFor()
   assert.deepEqual(store['favorites:v1'], saved)
   await open(row('Changed title', fav).locator('.session-item'))
-  assert.equal(f.ui.tab, 'replacement-slot')
-  assert.deepEqual(f.actions, [
-    ['open', linked],
-    ['tab', branch, 'tab-second', null, 'host'],
-    ['tab', branch, 'replacement-slot', null, 'host']
-  ])
+  assert.equal(f.ui.tab, 'tab-first')
+  assert.match(await page.locator('.footer-text').innerText(), /已打开所属工作区/)
+  assert.deepEqual(f.actions, [['open', linked]])
   await close()
   console.log('Status refresh and saved session across rename, removal and re-open passed')
 }
@@ -677,6 +744,11 @@ async function favoriteNavigationTest(browser) {
   const shortcut = favorites.locator('.row[data-key="fav:ws:' + linked + '"]')
   const scroll = () => page.locator('.upper-pane').evaluate(el => el.scrollTop)
   const changed = id => emit('workspace.changed', { context: { workspaceId: id } })
+  await page.addStyleTag({ content: ':root { --panel-active: rgb(40, 60, 80); }' })
+  const highlighted = async id => {
+    assert.equal(await projects.locator('.current').getAttribute('data-workspace-id'), id)
+    assert.equal(await shortcut.evaluate(el => getComputedStyle(el).backgroundColor === 'rgb(40, 60, 80)'), id === linked)
+  }
   await button('收藏 Main chat', page.locator('.session-list')).click()
   const chat = row('Main chat', favorites).locator('.session-item')
   const original = await shortcut.elementHandle()
@@ -686,13 +758,21 @@ async function favoriteNavigationTest(browser) {
   await page.locator('.upper-pane').evaluate(el => { el.scrollTop = 12 })
   const offset = await scroll()
   assert.ok(offset > 0)
-  await invoke('workspace.open', () => shortcut.locator('.label').click())
+  await invoke('workspace.open', async () => {
+    const immediate = await shortcut.evaluate(el => {
+      el.querySelector('.label').click()
+      return getComputedStyle(el).backgroundColor
+    })
+    assert.equal(immediate, 'rgb(40, 60, 80)', 'highlight must follow the click before the host responds')
+  })
+  await highlighted(linked)
   await changed(linked)
   assert.equal(await scroll(), offset, 'favorite workspace scrolled to Projects')
   assert.equal(await shortcut.getAttribute('aria-selected'), 'true')
   assert.equal(await shortcut.evaluate(el => el.classList.contains('current')), true)
   assert.ok(await original.evaluate(el => el.isConnected), 'selection rebuilt the favorites list')
   await invoke('sessions.open', () => chat.press('Enter'))
+  await highlighted(primary)
   await changed(primary)
   assert.equal(f.ui.chat, 'm')
   assert.equal(await scroll(), offset, 'favorite conversation scrolled to Projects')
@@ -700,13 +780,17 @@ async function favoriteNavigationTest(browser) {
   assert.ok(await originalChat.evaluate(el => el.isConnected), 'chat navigation rebuilt favorites')
   assert.equal(await projects.locator('.selected').count(), 0)
   assert.ok(await chat.evaluate(el => document.activeElement === el))
-  assert.deepEqual(f.actions, [['open', linked], ['open', primary], ['tab', repo, 'tab-m', null, 'host']])
+  assert.deepEqual(f.actions, [['open', linked], ['open', primary]])
 
   // Both opens can finish before the panel receives either workspace notification.
   await invoke('workspace.open', () => shortcut.press('Enter'))
+  await highlighted(linked)
   await invoke('sessions.open', () => chat.click())
+  await highlighted(primary)
   await changed(linked)
+  await highlighted(primary)
   await changed(primary)
+  await highlighted(primary)
   assert.equal(await scroll(), offset, 'delayed favorite notifications scrolled to Projects')
   assert.equal(await projects.locator('.selected').count(), 0)
 
@@ -729,17 +813,164 @@ async function favoriteNavigationTest(browser) {
   f.controls.refuse = 'open'
   await invoke('workspace.open', () => shortcut.locator('.label').click())
   await page.locator('.footer.error').waitFor()
-  assert.equal(await projects.locator('.current').getAttribute('data-workspace-id'), primary)
+  await highlighted(primary)
   await changed(linked)
   assert.equal(await projects.locator('.selected').getAttribute('data-key'), 'ws:' + linked)
   assert.ok((await scroll()) > offset, 'external workspace changes should still reveal the project')
+
+  // A rejected second request to the same destination cannot erase the first bookmark.
+  f.controls.refuse = null
+  await changed(primary)
+  await page.locator('.upper-pane').evaluate(el => { el.scrollTop = 12 })
+  await invoke('workspace.open', () => shortcut.press('Enter'))
+  f.controls.refuse = 'open'
+  await invoke('workspace.open', () =>
+    projects.locator('[data-workspace-id="' + linked + '"] .label').evaluate(el => el.click()))
+  await highlighted(linked)
+  await changed(linked)
+  assert.equal(await scroll(), offset)
+
+  // A successful response alone cannot leave a workspace highlighted indefinitely.
+  f.controls.refuse = null
+  await changed(primary)
+  await page.clock.install()
+  await invoke('workspace.open', () => shortcut.locator('.label').click())
+  await highlighted(linked)
+  await page.clock.fastForward(2100)
+  await highlighted(primary)
   await close()
   console.log('Favorite workspace and chat navigation, delayed events, refresh and refusal passed')
 }
 
+async function repeatedWorkspaceOpen(browser) {
+  const f = favoriteFixture(26)
+  const first = Promise.withResolvers()
+  const host = f.host
+  let opens = 0
+  f.host = async (name, args) => {
+    if (name === 'workspace.open' && ++opens === 1) return first.promise
+    return host(name, args)
+  }
+  const { page, emit, calls, close } = await mountPanel(browser, f)
+  const changed = workspaceId => emit('workspace.changed', { context: { workspaceId } })
+  const pick = scope => page.locator(scope + ' .row[data-workspace-id="' + linked + '"] .label').evaluate(el => el.click())
+  const selected = () => page.locator('.row.selected').getAttribute('data-key')
+  const highlighted = () => page.locator('.scroll .current').getAttribute('data-workspace-id')
+  await changed(primary)
+  await page.locator('.upper-pane').evaluate(el => { el.scrollTop = 12 })
+  await pick('.scroll')
+  await pick('.fav-tree')
+  await changed(linked)
+  assert.equal(await selected(), 'fav:ws:' + linked, 'the last click was a Favorite')
+  assert.equal(await page.locator('.upper-pane').evaluate(el => el.scrollTop), 12)
+  assert.equal(calls.filter(([name]) => name === 'workspace.open').length, 1)
+
+  // Host events can arrive before the first request returns. Once confirmed,
+  // a later visit to the same workspace must dispatch a fresh request.
+  await changed(docs)
+  await pick('.scroll')
+  assert.equal(await highlighted(), linked)
+  await page.waitForFunction(() => done['workspace.open'] === 1)
+  first.resolve({ opened: true })
+  await page.waitForFunction(() => done['workspace.open'] === 2)
+  assert.equal(opens, 2)
+  assert.equal(await highlighted(), linked)
+  await changed(linked)
+  assert.equal(await selected(), 'ws:' + linked)
+  await close()
+}
+
+async function navigationRaces(browser) {
+  await repeatedWorkspaceOpen(browser)
+  const f = favoriteFixture(26)
+  f.settings['favorites:v1'].push('ws:' + docs)
+  const { page, invoke, emit, open, row, close } = await mountPanel(browser, f)
+  await page.clock.install()
+  const event = workspaceId => emit('workspace.changed', { context: { workspaceId } })
+  const pick = id => invoke('workspace.open', () =>
+    page.locator('.fav-tree [data-key="fav:ws:' + id + '"] .label').evaluate(el => el.click()))
+  const active = () => page.locator('.scroll .current').getAttribute('data-workspace-id')
+  const y = () => page.locator('.upper-pane').evaluate(el => el.scrollTop)
+  await event(primary)
+  await page.locator('.upper-pane').evaluate(el => { el.scrollTop = 12 })
+  await pick(linked)
+  await pick(docs)
+  await pick(linked)
+  await event(linked)
+  await event(docs)
+  assert.equal(await active(), linked)
+  await event(linked)
+  assert.equal(await page.locator('.fav-tree .selected').getAttribute('data-workspace-id'), linked)
+  assert.equal(await y(), 12)
+
+  await open(row('Private').locator('.session-item'))
+  await pick(docs)
+  await event(home)
+  assert.equal(await active(), docs)
+  await event(docs)
+  assert.equal(await y(), 12)
+
+  await pick(linked)
+  await page.clock.fastForward(1800)
+  await open(row('Main chat').locator('.session-item'))
+  await page.clock.fastForward(400)
+  await event(linked)
+  assert.equal(await active(), primary)
+  await event(primary)
+  await close()
+
+  // A stale row can still be visible while the worker has already swapped indexes.
+  const delayed = fixture()
+  const host = delayed.host
+  const held = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  delayed.host = async (name, args) => {
+    if (name === 'workspace.open') {
+      started.resolve()
+      await held.promise
+    }
+    return host(name, args)
+  }
+  const p = await mountPanel(browser, delayed)
+  await p.row('Linked chat').locator('.session-item').click()
+  await started.promise
+  delayed.snapshot(repo).tabs = []
+  await p.page.evaluate(() => orca.plugin.request('sessions.load'))
+  await p.open(p.row('Main chat').locator('.session-item'))
+  await p.page.locator('.footer.error').waitFor()
+  held.resolve()
+  await p.page.waitForFunction(() => done['sessions.open'] === 2)
+  assert.deepEqual(delayed.actions, [['open', linked]])
+  assert.equal(delayed.ui.chat, 'first')
+  await p.close()
+}
+
+
+async function favoriteGroupDrop(browser) {
+  for (const scope of ['.scroll', '.fav-tree']) {
+    const f = fixture()
+    f.settings = {
+      'display:v1': { group: 'none', sort: 'name' },
+      'favoritesInMain:v1': true,
+      'groups:v1': [{ id: 'demo', name: 'Demo', projects: ['ws:' + docs] }],
+      'favorites:v1': ['group:demo']
+    }
+    const { page, store, close } = await mountPanel(browser, f, 520)
+    const source = page.locator('.scroll .row[data-key="ws:' + primary + '"]')
+    const targetKey = (scope === '.scroll' ? '' : 'fav:') + 'ws:' + docs
+    const target = page.locator(scope + ' .row[data-key="' + targetKey + '"]')
+    await source.dragTo(target, { targetPosition: { x: 30, y: (await target.boundingBox()).height * 0.65 } })
+    await page.waitForFunction(() => done['preferences.backup'])
+    assert.deepEqual(store['groups:v1'][0].projects, ['ws:' + docs, 'ws:' + primary], scope)
+    assert.deepEqual(store['favorites:v1'], ['group:demo'])
+    assert.equal(f.actions.length, 0)
+    await close()
+  }
+}
+
 async function viewOptionsTest(browser) {
   const f = fixture()
-  f.inventory.snapshots.push(frame('global-floating-terminal', [chat('float', 'Scratch')]))
+  f.inventory.agents.push({ kind: 'chat', worktreeId: 'global-floating-terminal', orcaSessionId: 'float', title: 'Scratch' })
   const panel = await mountPanel(browser, f, 340)
   const { page, button, store, row, invoke, open } = panel
   const upper = page.locator('.upper-pane')
@@ -781,8 +1012,8 @@ async function viewOptionsTest(browser) {
   assert.equal(f.ui.workspace, linked)
   assert.deepEqual(f.actions.splice(0), [['open', linked]])
   await open(row('Linked chat', favoriteTree).locator('.session-item'))
-  assert.equal(f.ui.chat, 'second')
-  assert.deepEqual(f.actions.splice(0), [['tab', branch, 'tab-second', null, 'host']])
+  assert.equal(f.ui.chat, 'first')
+  assert.deepEqual(f.actions.splice(0), [])
   await selectConversationTab(page, '浮动对话')
   await button('对话设置').click()
   await button('隐藏页签 浮动对话').click()
@@ -907,6 +1138,8 @@ async function configRecoveryTest(browser) {
     assert.equal(latest.values['nativeThreads:v1'], undefined)
     assert.equal(latest.values['remoteIcons:v1'], undefined)
     await original.close()
+    assert.equal(latest.values['localAccess:v1'], undefined)
+
     f.settings = {}
     const fresh = await mountPanel(browser, f)
     await fresh.page.locator('.favorites-header').waitFor()
@@ -918,6 +1151,7 @@ async function configRecoveryTest(browser) {
     assert.equal(await fresh.page.locator('.conversation-row:visible').count(), 2)
     assert.equal(fresh.store['nativeThreads:v1'], undefined)
     assert.equal(fresh.store['remoteIcons:v1'], undefined)
+    assert.equal(fresh.store['localAccess:v1'], undefined)
     assert.deepEqual(f.actions, [])
     await fresh.close()
     console.log('Local backup and empty-profile recovery passed (12 nested shortcuts)')
@@ -929,63 +1163,20 @@ async function configRecoveryTest(browser) {
 // Use synthetic pixels and the actual worker transport, including a multi-part image.
 async function avatarTests(browser) {
   const f = fixture()
-  const maker = await browser.newPage({ offline: true })
-  const png = await maker.evaluate(() => {
-    const c = document.createElement('canvas')
-    c.width = c.height = 512
-    const g = c.getContext('2d')
-    const pixels = g.createImageData(c.width, c.height)
-    for (let i = 0; i < pixels.data.length; i += 65536) crypto.getRandomValues(pixels.data.subarray(i, i + 65536))
-    g.putImageData(pixels, 0, 0)
-    return c.toDataURL('image/png').split(',')[1]
-  })
-  await maker.close()
-  assert.ok(png.length > 1024 * 1024)
-  const bot = f.inventory.bots[0]
-  bot.avatar = 'upload:sample'
+
   f.inventory.worktrees.push({ worktreeId: 'folder:orphan', displayName: 'Cabin' })
   f.inventory.snapshots.push(frame('folder:orphan', [chat('f', 'Folder chat')]))
-  f.inventory.bots.push(
-    { id: 'm', name: 'Mascot', avatar: 'mascot:A1', chats: [] },
-    { id: 'e', name: 'Emoji', avatar: '🌊', chats: [] }
-  )
-  f.inventory.groups[0].members.push({ botId: 'm', sessionId: 'other-member' })
+
   f.looks = new Map([
     ['repo', { icon: { type: 'letters', text: 'AX' }, color: '#227788' }],
     ['docs', { icon: { type: 'emoji', emoji: '📚' } }]
   ])
-  let reads = 0
-  const rpc = f.rpc
-  f.rpc = async (method, params) => {
-    if (method !== 'bots.avatar.read') return rpc(method, params)
-    reads++
-    assert.deepEqual(params, { botId: 'bot' })
-    return { png, avatar: 'upload:sample' }
-  }
-  const { page, row, button, store, emit, invoke, calls, close } = await mountPanel(browser, f, 260)
+  const { page, row, button, calls, close } = await mountPanel(browser, f, 260)
   const directory = page.locator('.directory')
   const fav = page.locator('.fav-tree')
-  const local = row('Local', directory)
-  const avatar = local.locator('.session-icon img')
-  await avatar.waitFor()
-  const src = await avatar.evaluate(async (img) => {
-    await img.decode()
-    return img.src
-  })
-  assert.equal(await avatar.evaluate((img) => img.naturalWidth), 48)
-  assert.equal((await row('Private').locator('.bot-face img').getAttribute('src')) === src, true)
+  assert.equal(await row('Local', directory).locator('.bot-face').textContent(), 'L')
   assert.equal(await row('Remote', directory).locator('.bot-face').textContent(), 'R')
-  assert.equal(await row('Remote', directory).locator('img').count(), 0)
-  assert.equal(await row('Emoji', directory).locator('.bot-face').textContent(), '🌊')
-  assert.ok(
-    (await row('Mascot', directory).locator('.bot-face img').getAttribute('src')).startsWith('data:image/webp;')
-  )
-  for (const room of [row('Design', directory), row('Design'), row('Topic')]) {
-    assert.equal(await room.locator('.group-face img').count(), 2)
-    assert.ok((await room.locator('.group-face img').last().getAttribute('src')) === src)
-  }
-  await button('展开 Design').click()
-  assert.ok((await row('Local').locator('.bot-face img').getAttribute('src')) === src)
+  assert.equal(await row('Private').locator('.bot-face').textContent(), 'L')
   for (const name of ['Main chat', 'Linked chat']) {
     assert.equal(await row(name).locator('.project-letters').textContent(), 'AX')
     assert.equal(await row(name).locator('.session-brand [data-agent-icon=pi]').count(), 1)
@@ -993,36 +1184,21 @@ async function avatarTests(browser) {
   assert.equal(await row('Manual chat').locator('.project-emoji').textContent(), '📚')
   assert.equal(await row('Folder chat').locator('.project-letters').textContent(), 'CA')
   await button('收藏 Private').click()
-  await button('收藏 Design', directory).click()
+
   await button('收藏 Linked chat').click()
   await page.getByRole('tab', { name: '收藏' }).click()
-  assert.ok((await row('Private', fav).locator('.bot-face img').getAttribute('src')) === src)
-  assert.equal(await row('Design', fav).locator('.group-face img').count(), 2)
+  assert.equal(await row('Private', fav).locator('.bot-face').textContent(), 'L')
   assert.equal(await row('Linked chat', fav).locator('.project-letters').textContent(), 'AX')
-  assert.equal(reads, 1)
-  assert.ok(calls.filter(([method]) => method === 'sessions.avatar').length > 1)
-  const saved = store['favorites:v1'].slice()
-  bot.avatar = '🌱'
-  await invoke('sessions.load', () =>
-    emit('agent.status.changed', { workspaceId: linked, state: 'done', paneKey: 'fixture' })
-  )
-  await row('Private', fav).locator('.bot-face.emoji').waitFor()
-  assert.equal(await row('Private', fav).locator('.bot-face').textContent(), '🌱')
-  assert.equal(await row('Design', fav).locator('.group-face .emoji').textContent(), '🌱')
-  assert.equal(await row('Private').locator('img').count(), 0)
-  assert.deepEqual(store['favorites:v1'], saved)
-  assert.ok(!JSON.stringify(store).includes('upload:sample') && !JSON.stringify(store).includes(src))
+  assert.equal(calls.filter(([method]) => method === 'sessions.avatar').length, 0)
   assert.deepEqual(f.actions, [])
   await close()
-  console.log('Bot pictures, revision changes, group faces, project marks and favorites passed')
+  console.log('Local initials, project marks and favorites passed')
 }
 
 async function foldingTest(browser) {
   const f = fixture()
   f.settings = { 'favoritesInMain:v1': true, 'favorites:v1': ['ws:' + primary] }
-  f.inventory.bots[0].avatar = 'mascot:A1'
-  f.inventory.bots.push({ id: 'studio', name: 'Studio', avatar: 'mascot:R3', chats: [] })
-  f.inventory.groups[0].members.push({ botId: 'studio', sessionId: 'other-member' })
+
   const { page, row, store, button, open, close } = await mountPanel(browser, f, 340)
   const tree = page.getByRole('tree', { name: '项目', exact: true })
   const upper = page.locator('.upper-pane')
@@ -1068,14 +1244,13 @@ async function foldingTest(browser) {
   assert.ok(await row('Linked chat').isVisible())
   await child.locator('.inline-toggle').click()
   await button('展开 Local 的子项', directory).click()
-  await button('展开 Design 的子项', directory).click()
+
   assert.ok(await row('Private', directory).isVisible())
-  assert.ok(await row('Topic', directory).isVisible())
-  assert.equal(await branchRows.count(), 3)
+  assert.equal(await branchRows.count(), 2)
   await button('收起所有项目文件夹').click()
   assert.equal(await child.count(), 0)
   await button('展开所有项目文件夹').click()
-  assert.equal(await branchRows.count(), 3)
+  assert.equal(await branchRows.count(), 2)
   assert.ok(await row('Linked chat', tree).isVisible())
   await button('收起所有机器人文件夹').click()
   await button('展开 Linked chat', tree).click()
@@ -1096,22 +1271,21 @@ async function foldingTest(browser) {
   assert.ok(await restore.isDisabled())
   await page.locator('.search').fill('')
   await restore.press('Enter')
-  assert.equal(await branchRows.count(), 3)
+  assert.equal(await branchRows.count(), 2)
   assert.ok(await row('Read-only child', tree).isVisible())
   assert.ok(await row('Linked chat').isVisible())
-  assert.ok(await row('Topic', directory).isVisible())
   assert.ok(await row('Private', directory).isVisible())
   assert.equal(await fav.locator('.row').count(), 3)
   assert.equal(await button('收起所有机器人文件夹').count(), 1)
   await button('收起 Linked chat', tree).click()
-  await button('收起 Design 的子项', directory).click()
+
   // A second round restores just this subset, never expands a closed group or favorite.
   await fav.locator('.row[aria-level="1"] > .label').click()
   assert.equal(await fav.locator('.row').count(), 1)
   await all.press('Enter')
   await restore.click()
   assert.equal(await fav.locator('.row').count(), 1)
-  assert.equal(await row('Topic', directory).count(), 0)
+
   assert.ok(await row('Private', directory).isVisible())
   assert.ok(await row('Linked chat', tree).isVisible())
   assert.equal(await row('Read-only child', tree).count(), 0)
@@ -1134,7 +1308,7 @@ async function foldingTest(browser) {
   assert.ok(await child.isVisible())
   assert.equal(await child.locator('.inline-toggle').count(), 0)
   assert.equal(await row('Private', directory).count(), 0)
-  assert.ok(await button('展开 Design 的子项', directory).isVisible())
+
   await show({ worktrees: false, sessions: true })
   assert.equal(await child.count(), 0)
   assert.ok(await button('展开 Guides 的子项', tree).isVisible())
@@ -1152,16 +1326,16 @@ async function foldingTest(browser) {
   await row('Feature').click({ button: 'right' })
   assert.ok(await page.getByRole('menuitem', { name: /编辑详情/ }).isVisible())
   await page.keyboard.press('Escape')
-  await page.locator('.conversation-search').fill('notes.md')
+  await page.locator('.conversation-search').fill('Linked chat')
   assert.equal(await child.count(), 0)
   assert.equal(await branchRows.count(), 0)
-  assert.ok(await row('notes.md').isVisible())
+  assert.ok(await row('Linked chat').isVisible())
   await page.locator('.conversation-search').fill('')
   assert.ok(await row('Linked chat').isVisible())
   assert.deepEqual(f.actions, [])
   await open(row('Linked chat').locator('.session-item'))
   assert.equal(f.ui.workspace, linked)
-  assert.equal(f.ui.chat, 'second')
+  assert.equal(f.ui.chat, 'first')
   await button('查看 Guides 的会话与标签').click()
   assert.ok(await row('Manual chat').isVisible())
   assert.equal(await row('Feature').count(), 0)
@@ -1214,8 +1388,7 @@ async function languageTest(browser) {
     ]
   }
   f.inventory.bots[0].chats[0].title = '新对话'
-  f.inventory.bots[0].avatar = 'mascot:A1'
-  f.inventory.bots[0].chats[0].unread = true
+  f.snapshot(home).tabs[0].chatStatus.activity = { listed: true, status: 'done', unread: true }
   f.inventory.bots[0].chats[0].lastActiveAt = Date.now() - 120000
   const { page, store, calls, button, row, close, invoke } = await mountPanel(browser, f, 340)
   const title = page.locator('.session-list')
@@ -1257,7 +1430,7 @@ async function languageTest(browser) {
     await page.setViewportSize({ width, height: 720 })
     await button('Chat settings').click()
     const panel = page.locator('.popover')
-    assert.ok(await page.getByRole('switch', { name: /Open floating chats/ }).isVisible())
+    assert.equal(await page.getByRole('switch', { name: /Open floating chats/ }).count(), 0)
     assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && !/[\u4e00-\u9fff]/.test(el.innerText)))
     await snap('tabs-en-' + width)
     await button('Edit tab Running or unread').click()
@@ -1336,46 +1509,59 @@ async function languageTest(browser) {
 async function botOwnershipTest(browser) {
   const f = fixture()
   const work = f.inventory.worktrees.find(w => w.worktreeId === branch)
-  Object.assign(work, { repo: 'App', branch: 'refs/heads/topic' })
+  Object.assign(work, { repo: 'App', branch: 'refs/heads/topic', botOwner: { botId: 'bot' } })
   f.inventory.worktrees.find(w => w.worktreeId === repo).isArchived = true
   f.inventory.worktrees.find(w => w.worktreeId === other).orchestrationProvenance = { task: 'worker' }
-  const worker = { key: 'worker', title: 'Linked chat', worktreeId: branch, paneKey: 'slot' }
-  f.inventory.agents.push({ worktreeId: branch, orcaSessionId: 'second', paneKey: 'slot', kind: 'chat' })
-  const local = f.inventory.bots[0]
-  Object.assign(local.workspaceChats, { [repo]: 'b', [other]: 'b' })
-  local.chats.find(c => c.chatId === 'b').running = [worker]
-  const otherBot = {
-    id: 'other', name: 'Other', workspaceChats: { [branch]: 'r' },
-    chats: [{ chatId: 'r', title: 'Other private', running: [worker] }]
-  }
-  f.inventory.bots.push(otherBot)
-  const { page, row, button, open, invoke, emit, store, close } = await mountPanel(browser, f)
-  const conflict = row('Linked chat')
-  await conflict.waitFor()
-  assert.equal(await row('Main chat').count(), 0)
-  assert.equal(await row('Manual chat').count(), 0)
-  assert.equal(await conflict.locator('.session-detail').textContent(), 'App · topic · 机器人归属冲突')
+  const { page, row, button, invoke, emit, store, close } = await mountPanel(browser, f)
   await selectConversationTab(page, '机器人')
-  assert.equal(await conflict.count(), 0)
-  await selectConversationTab(page, '项目')
+  const linkedChat = row('Linked chat')
+  await linkedChat.waitFor()
+  assert.equal(await linkedChat.locator('.session-detail').textContent(), 'Local · App · topic')
   await button('收藏 Linked chat', page.locator('.session-list')).click()
   const saved = store['favorites:v1'].slice()
   await page.getByRole('tab', { name: '收藏' }).click()
   const favorite = row('Linked chat', page.locator('.fav-tree'))
-  assert.equal(await favorite.locator('.session-detail').textContent(), 'App · topic · 机器人归属冲突')
-  await open(favorite.locator('.session-item'))
-  assert.deepEqual(f.actions, [['open', linked], ['tab', branch, 'tab-second', null, 'host']])
-  otherBot.chats[0].running = []
+  delete work.botOwner
   await invoke('sessions.load', () =>
-    emit('agent.status.changed', { workspaceId: linked, state: 'done', paneKey: 'slot' })
-  )
-  await favorite.getByText('Local · App · topic', { exact: true }).waitFor()
+    emit('agent.status.changed', { workspaceId: linked, state: 'done', paneKey: 'fixture' }))
+  await favorite.getByText('App · topic', { exact: true }).waitFor()
+  assert.equal(await linkedChat.count(), 0)
   assert.deepEqual(store['favorites:v1'], saved)
+  await selectConversationTab(page, '项目')
+  assert.equal(await row('Main chat').count(), 0)
+  assert.equal(await row('Manual chat').count(), 0)
   await close()
-  console.log('Excluded workspace links, disputed Bot claims and favorite recovery passed')
+  console.log('CLI ownership changes, excluded workspace links and stable favorites passed')
+}
+
+async function refreshDuringLoad(browser) {
+  const f = fixture()
+  const first = Promise.withResolvers()
+  const empty = { partial: false, bots: [], groups: [], threads: [], workspaces: {}, warnings: [] }
+  const threads = [{ key: 't', kind: 'chat', label: 'Chat', threadKey: 't', unread: true }]
+  let loads = 0
+  f.loadSessions = () => ++loads === 1 ? first.promise : { ...empty, threads }
+  const { page, button, emit, close } = await mountPanel(browser, f, 300)
+  await page.clock.install()
+  await button('对话设置').click()
+  await button('编辑页签 未读').click()
+  for (let i = 0; i < 2; i++) {
+    await emit('agent.status.changed', { workspaceListId: linked, state: 'done', paneKey: 'fixture' })
+    await page.clock.runFor(2600)
+  }
+  assert.equal(loads, 1, 'avoid concurrent inventory requests')
+  first.resolve(empty)
+  await page.waitForFunction(() => done['sessions.load'])
+  await page.clock.runFor(2600)
+  assert.equal(loads, 2, 'coalesce missed notifications into one follow-up load')
+  await page.waitForFunction(() => done['sessions.load'] === 2)
+  assert.equal(await page.locator('.tab-preview .tab-note').textContent(), '当前匹配 1 条对话')
+  assert.equal(await page.locator('.chats-header .section-count').textContent(), '1')
+  await close()
 }
 
 async function previewRefreshTest(browser) {
+  await refreshDuringLoad(browser)
   let resolve
   let next = new Promise(r => { resolve = r })
   const f = fixture()
@@ -1451,7 +1637,7 @@ async function tabKeyboardTest(browser) {
 
 async function conversationTabsTest(browser) {
   const f = fixture()
-  f.inventory.bots[0].chats[0].unread = true
+  f.snapshot(home).tabs[0].chatStatus.activity = { listed: true, status: 'done', unread: true }
   const { page, row, button, store, invoke, close } = await mountPanel(browser, f, 340)
   await page.addStyleTag({ content: ':root{--orca-background:#1b1c1f;--orca-popover:#252629;--orca-popover-foreground:#e6e8ed;--panel-bg:#1b1c1f;--orca-foreground:#e6e8ed;--orca-border:#3a3b3f;--orca-muted-foreground:#acb0b8;--panel-accent:#303236;--orca-destructive:#fc9076;--orca-ring:#679ded;--orca-radius:7px}' })
   const snap = async name => {
@@ -1552,7 +1738,7 @@ async function threadIndicatorTest(browser) {
   const agent = (id, state, unread, min) => ({
     paneKey: 'structured-agent-session-' + id + ':slot',
     orcaSessionId: id,
-    agentType: 'pi',
+    conversationName: id === 'first' ? 'First' : 'Linked chat', agentType: 'pi',
     state,
     activity: { listed: true, status: state, unread },
     updatedAt: now - min * 60000
@@ -1560,7 +1746,8 @@ async function threadIndicatorTest(browser) {
   work.agents = [agent('first', 'done', true, 5), agent('second', 'working', true, 26)]
   f.inventory.workspaces.find((w) => w.id === linked).status = { state: 'active', unread: true }
   const privateChat = f.inventory.bots[0].chats.find((c) => c.chatId === 'a')
-  Object.assign(privateChat, { unread: true, lastActiveAt: now - 2 * 60000 })
+  f.snapshot(home).tabs[0].chatStatus.activity = { listed: true, status: 'done', unread: true }
+  privateChat.lastActiveAt = now - 2 * 60000
   const { page, button, row, invoke, emit, store, close } = await mountPanel(browser, f, 340)
   const feed = page.locator('.session-list')
   const first = row('First'),
@@ -1598,7 +1785,7 @@ async function threadIndicatorTest(browser) {
   await page.locator('.conversation-search').fill('')
   work.agents[0].activity.unread = false
   work.agents[1].activity.status = 'done'
-  privateChat.unread = false
+  f.snapshot(home).tabs[0].chatStatus.activity.unread = false
   await refresh()
   await busy.locator('.thread-mark .unread').waitFor()
   assert.equal(await local.locator('.thread-mark .dot').count(), 0)
@@ -1621,7 +1808,7 @@ async function nativeSessionTest(browser) {
     activity: { listed: true, status: 'working', title: 'Native task' }
   }
   const work = f.inventory.worktrees.find((w) => w.worktreeId === branch)
-  work.agents = [native]
+  work.agents = [native, { ...native, paneKey: 'structured-agent-session-first:slot', orcaSessionId: 'first', state: 'done', activity: { listed: true, status: 'done', title: 'Native task' } }]
   work.sidebarStatus = 'working'
   const frame = f.snapshot(branch)
   frame.tabs.find((t) => t.sessionId === 'first').title = 'Native task'
@@ -1664,7 +1851,7 @@ async function nativeSessionTest(browser) {
   assert.equal(await again.row('Renamed native task', fav).locator('.session-state').textContent(), '已停止')
   await again.open(again.row('Renamed native task', fav).locator('.session-item'))
   assert.equal(f.ui.workspace, linked)
-  assert.equal(f.ui.chat, 'second')
+  assert.equal(f.ui.chat, 'first')
   assert.deepEqual(again.store['favorites:v1'], saved)
   await again.close()
   console.log('Native titles, status and one exact conversation favorite across reload passed')
@@ -1735,9 +1922,17 @@ async function hoverStabilityTest(browser) {
 }
 
 withBrowser(async (browser) => {
-  if (process.argv[2] === '--favorites') return favoriteNavigationTest(browser)
+  if (process.argv[2] === '--favorites') {
+    await favoriteNavigationTest(browser)
+    await navigationRaces(browser)
+    return favoriteGroupDrop(browser)
+  }
+  if (process.argv[2] === '--refresh') {
+    return refreshRaces(browser)
+  }
   if (process.argv[2] === '--scale') return favoriteScaleTest(browser)
   assert.equal(process.argv[2], undefined, 'Unknown panel action suite')
+  await retiredAccessTest(browser)
   await tabKeyboardTest(browser)
   await previewRefreshTest(browser)
   await conversationTabsTest(browser)
@@ -1748,11 +1943,16 @@ withBrowser(async (browser) => {
   await hoverStabilityTest(browser)
   await foldingTest(browser)
   await favoriteNavigationTest(browser)
+  await navigationRaces(browser)
+  await favoriteGroupDrop(browser)
   await avatarTests(browser)
   await configRecoveryTest(browser)
   await viewOptionsTest(browser)
+  await refreshRaces(browser)
+
   await refreshTests(browser)
   await controlsTest(browser)
+  await platformFallbacks(browser)
   await refusalTests(browser)
   await run(browser)
 }).catch((e) => {

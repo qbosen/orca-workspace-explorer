@@ -53,11 +53,6 @@ export type TimeMode = (typeof TIME_MODES)[number]
 
 export const DEFAULT_TIME: TimeMode = 'show'
 
-export const TIME_LABELS: Record<TimeMode, { short: string; full: string }> = {
-  show: { short: 'Show', full: 'Show time since last activity' },
-  hide: { short: 'Hide', full: 'Hide time since last activity' }
-}
-
 export const GROUP_MODES = ['none', 'folder', 'status'] as const
 export type GroupMode = (typeof GROUP_MODES)[number]
 
@@ -116,17 +111,6 @@ export const SETTING_TITLES: Record<Exclude<keyof DisplayOptions, 'sort' | 'sort
   time: 'Show activity time'
 }
 
-export const DEFAULT_DISPLAY: DisplayOptions = {
-  group: DEFAULT_GROUP,
-  sort: DEFAULT_SORT,
-  sortDir: defaultSortDirection(DEFAULT_SORT),
-  detail: DEFAULT_DETAIL,
-  folders: DEFAULT_FOLDER_MARK,
-  guides: DEFAULT_GUIDES,
-  density: DEFAULT_DENSITY,
-  time: DEFAULT_TIME
-}
-
 /** The saved choice; anything unreadable gives the default. */
 export function parseDisplay(stored: unknown): DisplayOptions {
   const saved = typeof stored === 'object' && stored !== null ? (stored as Record<string, unknown>) : {}
@@ -179,22 +163,4 @@ export function detailFor(node: TreeNode, mode: DetailMode, texts: ReadonlyMap<s
       return unreachable
     }
   }
-}
-
-/** The texts saved from the last session; entries that are not a title or a reply are dropped. */
-export function parseTexts(stored: unknown): [string, AgentText][] {
-  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return []
-  const texts: [string, AgentText][] = []
-  for (const [id, value] of Object.entries(stored)) {
-    if (typeof value !== 'object' || value === null) continue
-    const { title, message, messageAt, chats } = value as Record<string, unknown>
-    const text: AgentText = {
-      ...(typeof title === 'string' && title ? { title } : {}),
-      ...(typeof message === 'string' && message ? { message } : {}),
-      ...(typeof messageAt === 'number' && messageAt > 0 ? { messageAt } : {}),
-      ...(typeof chats === 'number' && chats > 0 ? { chats } : {})
-    }
-    if (text.title !== undefined || text.message !== undefined || text.chats !== undefined) texts.push([id, text])
-  }
-  return texts
 }

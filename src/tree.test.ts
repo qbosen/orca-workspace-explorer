@@ -12,6 +12,39 @@ test('folders: first folder under home is one root, a project outside home hangs
   assert.deepEqual(folderPath('/app', HOME), ['/'])
 })
 
+test('folders keep Windows drive roots, UNC shares and a literal backslash on POSIX', () => {
+  const home = 'C:\\Users\\Alex\\'
+  assert.deepEqual(folderPath('c:\\Users\\Alex\\Work\\Team\\Demo\\', home), ['~/Work', 'Team'])
+  assert.deepEqual(folderPath('C:/Users/Alex/app', home), ['~'])
+  assert.deepEqual(folderPath('C:/Users/Alexander/app', home), ['C:/Users/Alexander'])
+  assert.deepEqual(folderPath('D:\\Demo', home), ['D:/'])
+  assert.deepEqual(folderPath('\\\\server\\share\\Demo', home), ['//server/share'])
+  assert.deepEqual(folderPath('\\\\wsl$\\Ubuntu\\home\\dev\\app', home), ['//wsl$/Ubuntu/home/dev'])
+  assert.deepEqual(folderPath('/Users/me/one\\two/repo', HOME), ['~/one\\two'])
+})
+
+test('a mixed-separator network share finds the main checkout even when a linked one appears first', () => {
+  const project = { id: 'p', name: 'Demo', path: '//server\\share/Team\\Demo' }
+  const rows = ['//server/share/Team/Branch', '\\\\server\\share\\Team\\Demo'].map(path => ({
+    id: 'r::' + path, name: 'Demo', path, projectId: project.id, branch: 'main'
+  }))
+  const [parent] = buildTree([project], rows, null)
+  assert.equal(parent.label, '//server/share/Team')
+  const [main] = parent.children
+  assert.ok(main.kind === 'workspace' && main.workspaceId === rows[1].id)
+})
+
+test('the main checkout matches across separators without rewriting host IDs or merging case-sensitive paths', () => {
+  const projects = [{ id: 'p', name: 'Demo', path: 'C:\\Work\\Demo\\' }]
+  const workspaces = ['C:/Work/demo', 'c:/Work/Demo'].map(path => ({
+    id: 'repo::' + path, path, name: 'Demo', projectId: 'p', branch: 'main'
+  }))
+  const [group] = buildTree(projects, workspaces, null)
+  const [project] = group.children
+  assert.equal(project.kind === 'workspace' && project.workspaceId, workspaces[1].id)
+  assert.equal(project.children[0].key, 'ws:repo::c:/Work/Demo:primary')
+})
+
 const labels = (nodes: readonly TreeNode[]): string[] => nodes.map((node) => node.label)
 
 test('builds the folder tree: folders first, then projects, each sorted', () => {

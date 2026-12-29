@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "workspace-explorer",
   "name": "Workspace Explorer",
-  "version": "0.5.16",
+  "version": "0.5.17",
   "description": "Explore worktrees and bots, organize favorites in folders, and filter chats by source and status in customizable rows of tabs.",
   "author": {
     "name": "Workspace Explorer contributors"
@@ -12,43 +12,43 @@
   "icon": "images/icon.png",
   "cover": {
     "path": "images/cover.jpg",
-    "alt": "Workspace Explorer showing the project tree and recent conversations in Orca"
+    "alt": "Legacy 0.5.16 example of the project tree and recent conversations"
   },
   "screenshots": [
     {
       "path": "images/screenshot-dark-1.jpg",
-      "alt": "Bot folders, groups and projects above two rows of chat filters in dark mode",
-      "caption": "Projects and recent conversations",
+      "alt": "0.5.16 example. Sample Bot and project rows above two rows of chat filters in dark mode",
+      "caption": "Projects and recent conversations (legacy 0.5.16 sample)",
       "theme": "dark"
     },
     {
       "path": "images/screenshot-dark-2.jpg",
-      "alt": "Two tab groups, a split terminal and a nested agent above recent conversations in dark mode",
-      "caption": "Inspect a split workspace",
+      "alt": "0.5.16 example. Two tab groups, a split terminal and a nested agent above recent conversations in dark mode",
+      "caption": "Inspect a split workspace (legacy 0.5.16 sample)",
       "theme": "dark"
     },
     {
       "path": "images/screenshot-light-1.jpg",
-      "alt": "Bot folders, groups and projects above two rows of chat filters in light mode",
-      "caption": "Projects and recent conversations",
+      "alt": "0.5.16 example. Sample Bot and project rows above two rows of chat filters in light mode",
+      "caption": "Projects and recent conversations (legacy 0.5.16 sample)",
       "theme": "light"
     },
     {
       "path": "images/screenshot-light-2.jpg",
-      "alt": "Two tab groups, a split terminal and a nested agent above recent conversations in light mode",
-      "caption": "Inspect a split workspace",
+      "alt": "0.5.16 example. Two tab groups, a split terminal and a nested agent above recent conversations in light mode",
+      "caption": "Inspect a split workspace (legacy 0.5.16 sample)",
       "theme": "light"
     },
     {
       "path": "images/screenshot-dark-3.jpg",
-      "alt": "Nested favorite folders with a project, bot, group and Floating conversation in dark mode",
-      "caption": "Organize favorites in custom folders",
+      "alt": "0.5.16 example. Sample favorite folders and conversation shortcuts in dark mode",
+      "caption": "Organize favorites in custom folders (legacy 0.5.16 sample)",
       "theme": "dark"
     },
     {
       "path": "images/screenshot-light-3.jpg",
-      "alt": "Nested favorite folders with a project, bot, group and Floating conversation in light mode",
-      "caption": "Organize favorites in custom folders",
+      "alt": "0.5.16 example. Sample favorite folders and conversation shortcuts in light mode",
+      "caption": "Organize favorites in custom folders (legacy 0.5.16 sample)",
       "theme": "light"
     }
   ],

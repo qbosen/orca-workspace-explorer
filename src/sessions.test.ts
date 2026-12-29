@@ -2,19 +2,10 @@ import { assert, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { buildIndex, type Inventory, type Item, type Target } from './sessions'
 import { localInventory, openTarget, otherHosts } from './session-source'
-import { supportsRequest } from './orca-connection'
 import { conversations } from './panel/conversations'
 import { filterItems } from './panel/session-view'
 import { visibleRows } from './panel/rows'
 import { buildTree } from './tree'
-
-test('the local transport is limited to inventory and navigation, including only room tabs for layout', () => {
-  assert.ok(supportsRequest('bots.list', {}))
-  assert.ok(supportsRequest('layout.apply', { command: { type: 'openRoomTab' } }))
-  assert.equal(supportsRequest('layout.apply', { command: { type: 'closeTab' } }), false)
-  assert.equal(supportsRequest('bots.groups.read', {}), false)
-  assert.equal(supportsRequest('agent.send', {}), false)
-})
 
 const empty = (): Inventory => ({
   worktrees: [],
@@ -143,10 +134,12 @@ test('explicit names survive and fallback outcomes do not treat failed turns as 
   assert.equal(named.view.bots[0].children![0].agentId, 'codex')
 })
 
-test('only incomplete inventories need another agent projection, and native titles never require reading prompts', async () => {
+test('agent list adds Floating to a complete worktree page without duplicating agent rows', async () => {
   for (const mode of ['complete', 'legacy', 'truncated']) {
     const calls: string[] = []
-    const inventory = await localInventory(async (method) => {
+    const inventory = await localInventory(async (args) => {
+      assert.equal(args.at(-1), 'local')
+      const method = args.slice(0, 2).join('.')
       calls.push(method)
       if (method === 'worktree.ps')
         return {
@@ -175,6 +168,7 @@ test('only incomplete inventories need another agent projection, and native titl
       if (method === 'agent.list')
         return {
           agents: [
+            { worktreeId: 'global-floating-terminal', orcaSessionId: 'float', kind: 'chat', title: 'Floating', state: 'idle' },
             {
               worktreeId: 'a',
               paneKey: 'structured-agent-session-c:1',
@@ -188,11 +182,13 @@ test('only incomplete inventories need another agent projection, and native titl
         }
       return { bots: [], groups: [], terminals: [], snapshots: [] }
     })
-    assert.equal(calls.filter((c) => c === 'agent.list').length, mode === 'complete' ? 0 : 1)
+    assert.equal(calls.filter((c) => c === 'agent.list').length, 1)
     const { view } = project(inventory)
-    assert.equal(view.threads.length, 1)
-    assert.equal(view.threads[0].label, 'Agent name')
-    assert.equal(view.threads[0].state, 'done')
+    assert.equal(view.threads.length, 2)
+    assert.equal(view.threads.find(t => t.floating)?.label, 'Floating')
+    const projectRow = view.threads.find(t => !t.floating)!
+    assert.equal(projectRow.label, 'Agent name')
+    assert.equal(projectRow.state, 'done')
     assert.equal(view.workspaces.a.count?.running, 0)
     assert.equal(view.partial, mode === 'truncated')
     assert.ok(!/not-for-panel|private-test/.test(JSON.stringify(view)))
@@ -378,162 +374,15 @@ test('a bot has all its chats, including closed and tab-only rows, and separate 
   assert.equal(view.threads.length, 0)
 })
 
-function botNavigation() {
-  const worktree = 'repo::/project'
-  const home = 'folder:home'
-  const identity = 'identity:wt2:local:test'
-  const chat = (id: string) => ({ type: 'agent-session', id: 'tab-' + id, sessionId: id, title: 'Same' })
-  const { view, targets } = project({
-    worktrees: [
-      { worktreeId: home, botHome: true },
-      { worktreeId: worktree, identity: { key: 'wt2:local:test' } }
-    ],
-    bots: [
-      {
-        id: 'owner',
-        name: 'Assistant',
-        folderWorkspaceId: 'home',
-        workspaceChats: { [worktree]: 'private' },
-        chats: [{ chatId: 'private', title: 'Same', live: 'idle' }]
-      }
-    ],
-    snapshots: [
-      { worktree: home, tabs: [chat('private')] },
-      { worktree, tabs: [chat('first'), chat('second')] }
-    ]
-  })
-  const lookup = (id: string) => {
-    const row = conversations(view).find((c) => c.owners.has(view.bots[0].key) && JSON.parse(c.item.threadKey!).at(-1) === id)!
-    return targets.get(row.item.open!)!
-  }
-  return { home, worktree, identity, privateChat: lookup('private'), linked: lookup('second'), chat }
-}
-
-test('a Bot project chat waits for its own workspace and switches the visible tab only once', async () => {
-  const { worktree, identity, linked, chat } = botNavigation()
-  let active = 'other'
-  let selected = 'first'
-  const mutations: unknown[] = []
-  let waiting = 0
-  const host = {
-    call: async (method: string, params: unknown) => {
-      if (method === 'workspace.readContext') {
-        if (waiting && ++waiting === 3) active = identity
-        return { workspaceId: active }
-      }
-      mutations.push([method, params])
-      waiting = 1
-      return { opened: true }
-    }
-  } as unknown as OrcaWorkerApi['host']
-  const snapshot = () => ({
-    worktree,
-    activeTabId: 'tab-' + selected,
-    tabs: ['first', 'second'].map((id) => ({ ...chat(id), isActive: id === selected }))
-  })
-  const result = await openTarget(linked, host, async (method, params) => {
-    if (method === 'session.tabs.listAll') return { snapshots: [snapshot()] }
-    mutations.push([method, params])
-    // Orca ignores a generic chat focus while the previous workspace is visible.
-    if (active === identity && params.tabId === 'tab-second') selected = 'second'
-    return snapshot()
-  })
-  assert.equal(selected, 'second')
-  assert.equal(result.opened, true)
-  assert.deepEqual(mutations, [
-    ['workspace.open', { workspaceId: identity }],
-    ['session.tabs.activate', { worktree: 'id:' + worktree, tabId: 'tab-second', navigation: 'host' }]
-  ])
-})
-
-test('a reused Bot project tab never opens another session or changes the workspace', async () => {
-  const { worktree, linked, chat } = botNavigation()
-  const sent: string[] = []
-  const host = {
-    call: async (method: string) => {
-      if (method !== 'workspace.readContext') sent.push(method)
-      return { workspaceId: 'elsewhere' }
-    }
-  } as unknown as OrcaWorkerApi['host']
-  await assert.rejects(() =>
-    openTarget(linked, host, async (method) => {
-      if (method !== 'session.tabs.listAll') sent.push(method)
-      const snapshot = { worktree, tabs: [{ ...chat('second'), sessionId: 'unrelated' }] }
-      return { snapshots: [snapshot], ...snapshot }
-    })
-  )
-  assert.deepEqual(sent, [])
-})
-
-test('Bot home follows the live session returned for a stable chat id, including after /clear', async () => {
-  const { home, privateChat, chat } = botNavigation()
-  const host = {
-    call: async (method: string) => {
-      assert.equal(method, 'workspace.readContext')
-      return { workspaceId: home }
-    }
-  } as unknown as OrcaWorkerApi['host']
-  const calls: string[] = []
-  const result = await openTarget(privateChat, host, async (method, params) => {
-    calls.push(method)
-    if (method === 'session.tabs.listAll')
-      return {
-        snapshots: [{ worktree: home, tabs: [{ ...chat('successor'), isActive: true }], activeTabId: 'tab-successor' }]
-      }
-    assert.deepEqual(params, { bot: 'owner', chatId: 'private', focus: true })
-    return { focused: true, chatId: 'private', sessionId: 'successor' }
-  })
-  assert.equal(result.opened, true)
-  assert.deepEqual(calls, ['bots.chats.open', 'session.tabs.listAll'])
-})
-
-test('Bot focus acknowledgement cannot confirm a different chat', async () => {
-  const { privateChat } = botNavigation()
-  const host = { call: async () => null } as unknown as OrcaWorkerApi['host']
-  await assert.rejects(() =>
-    openTarget(privateChat, host, async () => ({ focused: true, chatId: 'wrong', sessionId: 'wrong' }))
-  )
-})
-
-test('a newer click stops pending tab activation even if an older workspace just became active', async () => {
-  const { worktree, identity, linked, chat } = botNavigation()
+test('a newer click cancels a delayed workspace lookup without sending a switch', async () => {
   let current = true
-  const changes: string[] = []
-  const host = {
-    call: async (method: string) => {
-      if (method === 'workspace.readContext') return { workspaceId: current ? 'elsewhere' : identity }
-      changes.push(method)
-      current = false
-      return { opened: true }
-    }
-  } as unknown as OrcaWorkerApi['host']
-  const result = await openTarget(
-    linked,
-    host,
-    async (method) => {
-      if (method !== 'session.tabs.listAll') changes.push(method)
-      return { snapshots: [{ worktree, tabs: [chat('second')] }] }
-    },
-    undefined,
-    false,
-    () => current
-  )
-  assert.equal(result.opened, false)
-  assert.deepEqual(changes, ['workspace.open'])
-})
-
-test('a Bot reply with focused true does not prove the user left the previous chat', async () => {
-  const { privateChat, home, chat } = botNavigation()
-  const host = { call: async () => ({ workspaceId: home }) } as unknown as OrcaWorkerApi['host']
-  let opens = 0
-  const result = await openTarget(privateChat, host, async (method) => {
-    if (method === 'session.tabs.listAll')
-      return { snapshots: [{ worktree: home, tabs: [chat('other'), chat('private')], activeTabId: 'tab-other' }] }
-    opens++
-    return { focused: true, chatId: 'private', sessionId: 'private' }
-  })
-  assert.equal(result.opened, false)
-  assert.equal(opens, 1)
+  const host = { call: async (method: string) => {
+    assert.equal(method, 'workspace.readContext')
+    current = false
+    return { workspaceId: 'other' }
+  } } as unknown as OrcaWorkerApi['host']
+  const result = await openTarget({ kind: 'workspace', workspaceId: 'w' }, host, undefined, () => current)
+  assert.deepEqual(result, { opened: false, notice: '' })
 })
 
 test('an unattached group, topic and bot reuse member identity and route to the right room', () => {
@@ -617,17 +466,16 @@ test('project session search preserves the parent folders and worktree even when
 })
 
 test('incomplete and refused sources preserve available data, keep previews out and mark counts incomplete', async () => {
-  const inventory = await localInventory(async (method) => {
-    switch (method) {
-      case 'agent.list':
+  const inventory = await localInventory(async args => {
+    if (args[0] === 'bot' && args[1] === 'list') return { bots: [{ id: 'b', name: 'one' }] }
+    switch (args[0]) {
+      case 'agent':
         return { agents: [], truncated: true }
-      case 'worktree.ps':
+      case 'worktree':
         return { worktrees: [] }
-      case 'terminal.list':
+      case 'terminal':
         return { terminals: [] }
-      case 'bots.list':
-        return { bots: [{ id: 'b', name: 'one' }] }
-      case 'bots.chats':
+      case 'bot':
         return { chats: [{ id: 'c', title: 'name', lastAsked: 'private prompt' }] }
       default:
         throw new Error('not available')
@@ -635,7 +483,7 @@ test('incomplete and refused sources preserve available data, keep previews out 
   })
   const { view } = project(inventory)
   assert.ok(view.partial)
-  assert.ok(view.warnings.length >= 3)
+  assert.ok(view.warnings.length >= 1)
   assert.equal(view.bots[0].children![0].state, 'unknown')
   assert.equal(JSON.stringify(view).includes('private prompt'), false)
 })
@@ -643,228 +491,99 @@ test('incomplete and refused sources preserve available data, keep previews out 
 test('remote bot chat list uses the roster selector and never joins a local id', async () => {
   const data = await otherHosts(async (args) => {
     if (args[1] === 'list' && args[0] === 'bot') return { bots: [{ id: 'b', name: 'pair', server: { on: 'lab' } }] }
-    assert.equal(args.at(-1), 'lab')
+    if (args[0] === 'environment') return { environments: [{ id: 'stable', name: 'lab' }] }
+    assert.equal(args.at(-1), 'stable')
     if (args[1] === 'chats') return { chats: [{ id: 'c', title: 'Remote' }] }
     return { worktrees: [], agents: [], terminals: [] }
   })
   const { view, target } = project(data[0])
   const remote = view.bots[0].children![0]
-  assert.deepEqual(target(remote), { kind: 'bot', bot: 'b', chatId: 'c', server: 'lab' })
+  assert.deepEqual(target(remote), { kind: 'bot', bot: 'b', chatId: 'c', server: 'stable' })
   assert.equal(remote.state, 'unknown')
 })
 
-test('a tabless chat with a changed identity never activates a workspace or another tab', async () => {
-  const host = {
-    call: async () => {
-      throw new Error('Unexpected workspace mutation')
-    }
-  } as unknown as OrcaWorkerApi['host']
-  for (const reply of [
-    { sessionId: 'another', workspaceId: 'project' },
-    { sessionId: 'chat', workspaceId: 'another' },
-    {}
-  ]) {
-    const sent: string[] = []
-    await assert.rejects(
-      () =>
-        openTarget(
-          { kind: 'chat', sessionId: 'chat', worktree: 'project', workspaceId: 'identity:project' },
-          host,
-          async (method) => {
-            sent.push(method)
-            return { ok: true, ...reply }
-          }
-        ),
-      /会话或工作区/
-    )
-    assert.deepEqual(sent, ['agentSession.reveal'])
-  }
-})
-
-test('an asynchronously restored chat uses the actual new tab slot exactly once', async () => {
-  const host = {
-    call: async (method: string) => {
-      assert.equal(method, 'workspace.readContext')
-      return { workspaceId: 'identity:project' }
-    }
-  } as unknown as OrcaWorkerApi['host']
-  let reads = 0,
-    active = false
-  const sent: string[] = []
-  const rpc = async (method: string, p: Record<string, unknown>) => {
-    if (method === 'session.tabs.listAll' && ++reads === 1) return { snapshots: [] }
-    if (method !== 'session.tabs.listAll') sent.push(method)
-    if (method === 'agentSession.reveal') return { ok: true, sessionId: 'chat', workspaceId: 'project' }
-    if (method === 'session.tabs.activate') {
-      assert.deepEqual(p, { worktree: 'id:project', tabId: 'new-slot', navigation: 'host' })
-      active = true
-    }
-    const frame = {
-      worktree: 'project',
-      activeTabId: active ? 'new-slot' : 'same-title',
-      tabs: [
-        { type: 'agent-session', id: 'same-title', sessionId: 'other', title: 'Same' },
-        { type: 'agent-session', id: 'new-slot', sessionId: 'chat', title: 'Same' }
-      ]
-    }
-    return method === 'session.tabs.listAll' ? { snapshots: [frame] } : frame
-  }
-  const result = await openTarget(
-    { kind: 'chat', sessionId: 'chat', worktree: 'project', workspaceId: 'identity:project' },
-    host,
-    rpc
-  )
-  assert.ok(result.opened)
-  assert.deepEqual(sent, ['agentSession.reveal', 'session.tabs.activate'])
-})
-
-test('a sibling split in the active parent cannot confirm a leaf until that leaf becomes active', async () => {
-  const host = {} as OrcaWorkerApi['host']
-  const sent: string[] = []
-  const result = await openTarget(
-    { kind: 'tab', worktree: 'w', tabId: 'split::left', leafId: 'left' },
-    host,
-    async (method) => {
-      sent.push(method)
-      const frame = {
-        worktree: 'w',
-        activeTabId: 'split',
-        tabs: ['left', 'right'].map((side) => ({
-          type: 'terminal',
-          id: 'split::' + side,
-          parentTabId: 'split',
-          leafId: side,
-          isActive: side === (method === 'session.tabs.activate' ? 'right' : 'left')
-        }))
-      }
-      return method === 'session.tabs.activate' ? frame : { snapshots: [frame] }
-    }
-  )
-  assert.ok(result.opened)
-  assert.deepEqual(sent, ['session.tabs.activate', 'session.tabs.listAll'])
-})
-
-test('the right file active in the wrong workspace cannot count as a visible switch', async () => {
-  const { view, target } = project({
-    worktrees: [{ worktreeId: 'repo', identity: { key: 'test-id' } }],
-    snapshots: [{ worktree: 'repo', tabs: [{ id: 'file', type: 'file' }] }]
-  })
-  const location = target(view.workspaces['identity:test-id'].children![0])!
-  let checked = false
-  const host = {
-    call: async (method: string) => {
-      assert.equal(method, 'workspace.readContext')
-      checked = true
-      return { workspaceId: 'identity:other' }
-    }
-  } as unknown as OrcaWorkerApi['host']
-  const reply = await openTarget(
-    location,
-    host,
-    async () => ({ worktree: 'repo', activeTabId: 'file', tabs: [{ id: 'file', type: 'file', isActive: true }] }),
-    undefined,
-    false,
-    () => !checked
-  )
-  assert.equal(reply.opened, false)
-  assert.ok(checked)
-})
-
-test('a stale file selection only retries reads and stops when another click supersedes it', async () => {
-  const host = {} as OrcaWorkerApi['host']
-  const sent: string[] = []
-  const result = await openTarget(
-    { kind: 'tab', worktree: 'w', tabId: 'note' },
-    host,
-    async (method) => {
-      sent.push(method)
-      const frame = { worktree: 'w', activeTabId: 'other', tabs: [{ type: 'file', id: 'note' }] }
-      return method === 'session.tabs.activate' ? frame : { snapshots: [frame] }
-    },
-    undefined,
-    false,
-    () => sent.length < 2
-  )
-  assert.equal(result.opened, false)
-  assert.deepEqual(sent, ['session.tabs.activate', 'session.tabs.listAll'])
-})
-
-test('late group publication cannot switch away from a newer destination', async () => {
+test('tabless chats only open their known workspace and never launch an agent', async () => {
   const calls: string[] = []
+  let shown = 'elsewhere'
   const host = {
-    call: async (method: string) => {
-      calls.push(method)
+    call: async (method: string, args: { workspaceId: string }) => {
+      if (method === 'workspace.readContext') return { workspaceId: shown }
+      assert.equal(method, 'workspace.open')
+      calls.push(args.workspaceId)
+      shown = args.workspaceId
+      return { opened: true }
     }
   } as unknown as OrcaWorkerApi['host']
-  let current = true
-  const result = await openTarget(
-    { kind: 'room', workspace: 'folder:g', room: 'topic' },
-    host,
-    async (method, p) => {
-      calls.push(method)
-      assert.equal((p.command as { botGroupId: string }).botGroupId, 'topic')
-      current = false
-      return { ok: true, result: { tabId: 'existing' } }
-    },
-    undefined,
-    false,
-    () => current
-  )
-  assert.equal(result.opened, false)
-  assert.deepEqual(calls, ['layout.apply'])
+  const known = await openTarget({ kind: 'chat', sessionId: 'x', worktree: 'w', workspaceId: 'identity:w' }, host)
+  assert.ok(!known.opened && known.workspaceOpened)
+  const unknown = await openTarget({ kind: 'chat', sessionId: 'x' }, host)
+  assert.ok(!unknown.opened && !unknown.workspaceOpened)
+  assert.deepEqual(calls, ['identity:w'])
+})
+
+test('local inventory relies only on documented CLI lists', async () => {
+  const cli: string[][] = []
+  const inventory = await localInventory(async args => {
+    cli.push(args)
+    return { bots: [{ id: 'bot', name: 'Bot' }], worktrees: [], agents: [], terminals: [], chats: [{ id: 'chat', title: 'Title', lastAsked: 'secret' }] }
+  })
+  assert.deepEqual(cli.map(args => args.join(' ')).sort(), [
+    'agent list --environment local',
+    'bot chats --bot bot --all --environment local',
+    'bot list --environment local',
+    'terminal list --limit 2000 --include-visual-layouts --environment local',
+    'worktree ps --limit 2000 --environment local'
+  ])
+  const { view } = project(inventory)
+  assert.equal(view.bots[0].children![0].label, 'Title')
+  assert.ok(!JSON.stringify(view).includes('secret'))
+})
+
+test('a failed local Bot command never switches hosts or falls back to private navigation', async () => {
+  const calls: string[][] = []
+  const host = { call: async () => { throw Error('unexpected host request') } } as unknown as OrcaWorkerApi['host']
+  await assert.rejects(() => openTarget({ kind: 'bot', bot: 'owner', chatId: 'private' }, host, async args => {
+    calls.push(args)
+    throw Error('unavailable')
+  }), /unavailable/)
+  assert.deepEqual(calls, [['bot', 'chats', 'open', 'private', '--bot', 'owner', '--focus', '--environment', 'local']])
+})
+
+test('an unconfirmed workspace switch cannot report tab or workspace success', async () => {
+  const host = { call: async (method: string) => method === 'workspace.open'
+    ? { opened: false } : { workspaceId: 'other' } } as unknown as OrcaWorkerApi['host']
+  const result = await openTarget({ kind: 'chat', sessionId: 'x', worktree: 'w', workspaceId: 'w' }, host)
+  assert.ok(!result.opened && !result.workspaceOpened && result.notice)
 })
 
 test('paired bot and terminal keep their original host and refuse a failed focus', async () => {
   const sent: string[][] = []
   const host = {} as OrcaWorkerApi['host']
-  const rpc = async () => {
-    throw new Error('Unexpected local request')
-  }
   const cli = async (args: string[]) => {
     sent.push(args)
     return { focused: false, focus: { navigated: false } }
   }
-  await assert.rejects(() => openTarget({ kind: 'bot', bot: 'b', chatId: 'a', server: 'lab' }, host, rpc, cli))
-  await assert.rejects(() => openTarget({ kind: 'terminal', handle: 't', server: 'lab' }, host, rpc, cli))
+  await assert.rejects(() => openTarget({ kind: 'bot', bot: 'b', chatId: 'a', server: 'lab' }, host, cli))
+  await assert.rejects(() => openTarget({ kind: 'terminal', handle: 't', server: 'lab' }, host, cli))
   assert.deepEqual(sent, [
     ['bot', 'chats', 'open', 'a', '--bot', 'b', '--focus', '--environment', 'lab'],
     ['terminal', 'switch', '--terminal', 't', '--environment', 'lab']
   ])
 })
 
-test('navigation dispatch uses only original tabs, sessions, rooms or handles; refusals fail closed', async () => {
+test('direct workspace and terminal picks use public host methods only', async () => {
   const sent: unknown[] = []
+  let workspaceId = 'elsewhere'
   const host = {
-    call: async (method: string, params: unknown) => {
+    call: async (method: string, params: { workspaceId: string }) => {
+      if (method === 'workspace.readContext') return { workspaceId }
+      if (method === 'workspace.open') workspaceId = params.workspaceId
       sent.push([method, params])
       return { opened: true, focused: true }
     }
   } as unknown as OrcaWorkerApi['host']
-  const rpc = async (method: string, args: unknown) => {
-    sent.push([method, args])
-    return {
-      ok: true,
-      result: { tabId: 'g' },
-      worktree: 'w',
-      sessionId: 'native',
-      activeTabId: 't',
-      tabs: [{ id: 't' }],
-      focused: true
-    }
-  }
-  await openTarget({ kind: 'tab', worktree: 'w', tabId: 't' }, host, rpc)
-  await openTarget({ kind: 'chat', sessionId: 'native' }, host, rpc)
-  await openTarget({ kind: 'bot', bot: 'b', chatId: 'c' }, host, rpc)
-  await openTarget({ kind: 'terminal', handle: 'h' }, host, rpc)
-  assert.deepEqual(sent, [
-    ['session.tabs.activate', { worktree: 'w', tabId: 't', navigation: 'host' }],
-    ['agentSession.reveal', { sessionId: 'native' }],
-    ['bots.chats.open', { bot: 'b', chatId: 'c', focus: true }],
-    ['terminal.focus', { terminalId: 'h' }]
-  ])
-  await openTarget({ kind: 'room', workspace: 'folder:w', room: 'g' }, host, rpc)
-  assert.equal((sent[4] as [string])[0], 'layout.apply')
-  assert.deepEqual(sent[5], ['workspace.open', { workspaceId: 'folder:w' }])
-  await assert.rejects(() => openTarget({ kind: 'chat', sessionId: 'gone' }, host, async () => ({ ok: false })))
-  await assert.rejects(() => openTarget({ kind: 'tab', worktree: 'w', tabId: 'wrong' }, host, rpc))
+  const unexpected = async () => { throw Error('unexpected request') }
+  await openTarget({ kind: 'workspace', workspaceId: 'w' }, host, unexpected)
+  await openTarget({ kind: 'terminal', handle: 'h' }, host, unexpected)
+  assert.deepEqual(sent, [['workspace.open', { workspaceId: 'w' }], ['terminal.focus', { terminalId: 'h' }]])
 })

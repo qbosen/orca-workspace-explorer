@@ -1,12 +1,12 @@
 import { emptyTabText, matchesTab, tabName } from './conversation-tabs'
-import { SessionTabs, type NativeNavigation } from './session-tabs'
+import { SessionTabs } from './session-tabs'
 import { SessionAvatars } from './avatars'
 import { nativeAttention } from './monitoring'
 import { createStatusMark } from './view'
 import { agentLabel } from './agents'
 import { t, notice, language } from './i18n'
 import { savePreference } from './save-preference'
-import type { Item, SessionIndex, Status } from '../sessions'
+import { FLOATING_WORKSPACE_ID, type Item, type SessionIndex, type Status } from '../sessions'
 import { isOpenable, isProjectFolder, type TreeNode, type WorkspaceNode } from '../types'
 import { agentIcon, brandId, icon, type IconName } from './icons'
 import { setTip } from './tooltip'
@@ -18,12 +18,11 @@ import { shortAge } from './age'
 import type { SplitPane } from './split-pane'
 import {
   arrangeBots,
-  conversations,
+  conversationFeed,
   entryKey,
   botCount,
   forOwners,
   type Folder,
-  type Conversation,
   type BotSort
 } from './conversations'
 
@@ -95,6 +94,16 @@ function detailText(item: Item) {
       .join(' · ')
   if (item.kind === 'tab' || (item.kind === 'terminal' && item.detail === 'Terminal')) return t(item.detail ?? '')
   return item.detail
+}
+
+function navigationHint(item: Item) {
+  switch (item.navigation) {
+    case 'group': return t('打开群工作区，需手动选择话题')
+    case 'workspace': return t('打开所属工作区，需手动选择标签或窗格')
+    case 'manual': return t('请在 Orca 中手动选择此项。')
+    case 'file': return t('在 Orca 编辑器中打开文件')
+    default: return ''
+  }
 }
 
 function runnerInfo(item: Item) {
@@ -191,20 +200,17 @@ export class SessionView {
   private indexedTree?: TreeNode[]
   private projects = new Map<string, WorkspaceNode>()
   private worktreeNodes = new Map<string, WorkspaceNode>()
-  private ownerItems = new Map<string, Item[]>()
   private scope: { key: string; label: string; workspace?: { id: string; worktrees: boolean } } | null = null
   private botSort: BotSort = '原生分组'
   private collapsed: ReadonlySet<string> = new Set()
   private favorites: readonly string[] = []
-  private lookup = new Map<string, Item>()
   private expanded = new Set<string>()
-  private index: SessionIndex | null = null
+  private feed = conversationFeed(null)
+  private get index() { return this.feed.index }
   private needle = ''
   private avatars = new SessionAvatars()
   private projection?: { index: SessionIndex | null; tree: TreeNode[]; marked: TreeNode[] }
-  private feed: Conversation[] = []
-  private feedIndex: SessionIndex | null = null
-  private countsByBot = new Map<string, Item['count']>()
+  private refreshPending = false
   private signature = ''
   private loading = false
   private failed = false
@@ -218,8 +224,7 @@ export class SessionView {
     private toggleFavorite: (key: string) => void,
     private saveCollapsed: (keys: Set<string>) => void,
     private error: (reason: unknown) => void,
-    private workspaceMenu: (node: WorkspaceNode, x: number, y: number) => void,
-    native: NativeNavigation
+    private workspaceMenu: (node: WorkspaceNode, x: number, y: number) => void
   ) {
     this.directory.className = 'tree directory'
     this.header.className = 'header chats-header'
@@ -228,13 +233,13 @@ export class SessionView {
       this.changeFeed()
     }, tab => {
       if (!this.index) return t(this.failed && !this.loading ? '对话加载失败，无法统计' : '正在加载对话…')
-      const count = this.feed.filter(c => matchesTab(tab, c)).length
-      if (this.index.partial || this.index.warnings.length) {
+      const count = this.feed.rows.filter(c => matchesTab(tab, c)).length
+      if (this.index.limited || this.index.partial || this.index.warnings.length) {
         if (!count) return t('对话列表不完整，暂时无法确认匹配数量')
         return t('列表不完整，至少匹配 {0} 条对话', count)
       }
       return language() === 'en' && count === 1 ? '1 matching chat' : t('当前匹配 {0} 条对话', count)
-    }, native, this.error)
+    }, this.error)
     this.list.className = 'tree session-list'
     const box = document.createElement('label')
     box.className = 'search-box'
@@ -267,7 +272,7 @@ export class SessionView {
     this.clearSearch.hidden = !this.search.value
     this.list.scrollTop = 0
     if (this.split.folded) this.split.show('both')
-    else if (this.index) this.drawChats(this.index, this.folders, this.feed)
+    else if (this.index) this.drawChats(this.index, this.folders)
   }
 
   localize() {
@@ -275,44 +280,55 @@ export class SessionView {
     this.search.setAttribute('aria-label', this.search.placeholder)
     this.clearSearch.setAttribute('aria-label', t('清空对话搜索'))
     this.list.setAttribute('aria-label', t('会话导航'))
-    this.feedIndex = null
+    this.feed = conversationFeed(this.index)
   }
 
   refreshSoon() {
     if (!this.timer)
       this.timer = setTimeout(() => {
         this.timer = undefined
-        void this.refresh()
+        if (this.loading) this.refreshPending = true
+        else void this.refresh()
       }, 2500)
   }
 
   async refresh() {
     if (this.loading || document.hidden) return
+    clearTimeout(this.timer)
+    this.timer = undefined
     this.loading = true
     if (!this.index) this.tabs.refreshPreview?.()
     try {
       const index = await orca.plugin.request('sessions.load')
       const signature = JSON.stringify(index)
-      if (this.avatars.refresh(index.bots) || this.failed || this.signature !== signature) {
+      if (this.failed || this.signature !== signature) {
         this.failed = false
-        this.index = index
+        // A drag may defer rendering. Publish the list and its lookup tables
+        // together so the editor never reads a previous inventory's rows.
+        this.feed = conversationFeed(index)
+        this.indexedTree = undefined
         this.signature = signature
         this.render()
       }
     } catch {
       this.failed = true
-      this.index = null
+      this.feed = conversationFeed(null)
+      this.indexedTree = undefined
       this.render()
     } finally {
       this.loading = false
       this.tabs.refreshPreview?.()
+      if (this.refreshPending) {
+        this.refreshPending = false
+        void this.refresh()
+      }
     }
   }
 
   // The same open key can appear in a Bot, a workspace branch and a saved conversation.
   workspaceFor(key: string): string | undefined {
     const matches = (item: Item): boolean => item.open === key || !!item.children?.some(matches)
-    return Object.entries(this.index?.workspaces ?? {}).find(([, root]) => matches(root))?.[0]
+    return Object.entries(this.index?.workspaces ?? {}).find(([id, root]) => id !== FLOATING_WORKSPACE_ID && matches(root))?.[0]
   }
 
   projectTree(tree: TreeNode[]) {
@@ -414,7 +430,9 @@ export class SessionView {
         action.append(meta)
       } else if (state) action.append(span('session-state ' + item.state, state))
       if (c) action.append(span('session-ratio' + (item.count?.running ? ' busy' : ''), c.text))
-      setTip(row, info + (!children.length && !opens ? ' · ' + t('无法单独打开') : ''))
+      const hint = navigationHint(item) || (!children.length && !opens ? t('无法单独打开') : '')
+      if (hint) action.setAttribute('aria-description', hint)
+      setTip(row, hint ? hint + ' · ' + info : info)
       row.append(action)
       const worktree = scope.startsWith('detail/') && this.worktreeNodes.get(item.key)
       if (worktree) {
@@ -422,7 +440,7 @@ export class SessionView {
           event.preventDefault()
           this.workspaceMenu(worktree, event.clientX, event.clientY)
         })
-      } else if (scope === 'feed' || (item.threadKey && this.lookup.has(entryKey(item)))) {
+      } else if (scope === 'feed' || (item.threadKey && this.feed.lookup.has(entryKey(item)))) {
         this.addStar(row, item, id, entryKey(item), filtering)
       }
       fragment.append(row)
@@ -548,7 +566,9 @@ export class SessionView {
     })
     action.dataset.focus = id
     action.disabled = folder ? !!this.needle : !item.open && !owner
-    if (!folder && !item.open && owner) action.setAttribute('aria-description', t('筛选此项的对话'))
+    const hint = navigationHint(item)
+    if (hint) action.setAttribute('aria-description', hint)
+    else if (!folder && !item.open && owner) action.setAttribute('aria-description', t('筛选此项的对话'))
     if (folder) {
       action.setAttribute('aria-expanded', String(!!opened))
       const arrow = span('session-toggle')
@@ -560,7 +580,7 @@ export class SessionView {
     else if (item.detail) action.append(span('session-detail', detailText(item)))
     setTip(
       action,
-      [itemLabel(item), detailText(item), runnerInfo(item), action.disabled && !folder ? t('暂时无法定位') : '']
+      [hint, itemLabel(item), detailText(item), runnerInfo(item), action.disabled && !folder ? t('暂时无法定位') : '']
         .filter(Boolean)
         .join(' · ')
     )
@@ -572,7 +592,7 @@ export class SessionView {
     }
     if (owner) {
       const c = counts(
-        !folder && item.kind === 'bot' ? { ...item, count: this.countsByBot.get(item.key) } : item,
+        !folder && item.kind === 'bot' ? { ...item, count: this.feed.countsByBot.get(item.key) } : item,
         false
       )
       const title = t('查看 {0} 的对话', itemLabel(item))
@@ -582,7 +602,7 @@ export class SessionView {
       badge.setAttribute('aria-pressed', String(this.scope?.key === item.key))
       setTip(badge, c.title + ' · ' + title)
       row.append(badge)
-      const items = this.ownerItems.get(item.key)
+      const items = this.feed.ownerItems.get(item.key)
       const source = item.kind === 'bot' ? 'bots' : 'groups'
       if (this.inline[source] && !folder && items?.length) {
         const branchId = source + '/' + id
@@ -600,12 +620,12 @@ export class SessionView {
   }
 
   favoriteShortcut(key: string, filter: boolean) {
-    const item = this.lookup.get(key) ?? {
+    const item = this.feed.lookup.get(key) ?? {
       key,
       kind: 'chat' as const,
       label: this.index || this.failed ? t('暂不可用的收藏') : t('读取收藏中…')
     }
-    if (filter && !matches(item, this.needle) && !filterItems(this.ownerItems.get(item.key) ?? [], this.needle).length)
+    if (filter && !matches(item, this.needle) && !filterItems(this.feed.ownerItems.get(item.key) ?? [], this.needle).length)
       return null
     return this.shortcut(item, 0, key)
   }
@@ -679,7 +699,8 @@ export class SessionView {
     return folders
   }
 
-  private drawChats(index: SessionIndex, folders: Folder[], feed: Conversation[]) {
+  private drawChats(index: SessionIndex, folders: Folder[]) {
+    const feed = this.feed.rows
     const tab = this.tabs.active
     const query = this.query
     let visible = feed
@@ -723,6 +744,11 @@ export class SessionView {
       heading,
       span('section-count', this.index ? String(items.length) : this.failed ? '?' : '…')
     )
+    if (index.limited) {
+      const hint = t('公开清单不含群聊、话题和完整标签。请在 Orca 中查看。')
+      title.setAttribute('aria-description', hint)
+      setTip(title, hint)
+    }
     title.dataset.focus = 'chats'
     title.setAttribute('aria-expanded', String(!this.split.folded))
     this.titleSlot.replaceChildren(title)
@@ -740,7 +766,11 @@ export class SessionView {
     zoom.append(icon(maximize ? 'collapseAll' : 'expandAll'))
     zoom.dataset.focus = 'zoom'
     setTip(zoom, label)
-    if (!workspace) this.controls.append(span('session-caption', t('最近活动')))
+    if (!workspace) {
+      const caption = span('session-caption', t(index.limited ? '基础清单' : '最近活动'))
+      if (index.limited) setTip(caption, t('公开清单不含群聊、话题和完整标签。请在 Orca 中查看。'))
+      this.controls.append(caption)
+    }
     this.controls.append(this.tabs.settings, zoom)
     const body = document.createDocumentFragment()
     if (items.length) body.append(this.draw(items, 0, workspace ? 'detail/' + this.scope!.key : 'feed'))
@@ -752,7 +782,8 @@ export class SessionView {
       empty.append(clear)
       body.append(empty)
     } else {
-      const message = workspace ? t('暂无可显示的内容') : this.scope ? t('还没有对话') : emptyTabText(tab)
+      const message = index.limited ? t('公开清单不含群聊、话题和完整标签。请在 Orca 中查看。')
+        : workspace ? t('暂无可显示的内容') : this.scope ? t('还没有对话') : emptyTabText(tab)
       body.append(span('session-heading', message))
     }
     const more = unreadOnly ? [] : filterItems(extra, query)
@@ -772,7 +803,6 @@ export class SessionView {
     projects: TreeNode[],
     inline: InlineChildren
   ) {
-    const rebuild = this.feedIndex !== this.index
     this.inline = inline
     this.focused = (document.activeElement as HTMLElement | null)?.dataset.focus ?? null
     this.needle = filter.trim().toLowerCase()
@@ -780,29 +810,13 @@ export class SessionView {
     this.favorites = favorites
     this.list.dataset.density = this.directory.dataset.density = density
     const index = this.index ?? { bots: [], groups: [], threads: [], workspaces: {}, warnings: [], partial: true }
-    if (rebuild || this.indexedTree !== projects) {
+    if (this.indexedTree !== projects) {
       this.projects = new Map(projectsOf(projects).map((project) => [project.workspaceId, project]))
       this.avatars.index(index, projects)
       this.indexedTree = projects
     }
-    if (rebuild) {
-      this.feedIndex = this.index
-      this.feed = conversations(index)
-      this.countsByBot = new Map(index.bots.map((bot) => [bot.key, botCount([bot])]))
-      this.ownerItems.clear()
-      this.lookup.clear()
-      for (const row of this.feed) {
-        this.lookup.set(entryKey(row.item), row.item)
-        for (const key of row.owners) {
-          const items = this.ownerItems.get(key) ?? []
-          items.push(row.item)
-          this.ownerItems.set(key, items)
-        }
-      }
-      for (const owner of [...index.bots, ...index.groups]) this.lookup.set(entryKey(owner), owner)
-    }
     this.folders = this.drawDirectory(index)
-    this.drawChats(index, this.folders, this.feed)
+    this.drawChats(index, this.folders)
   }
 
   // Folding the upper pane must not disturb a lower scope, its scroll or its nested rows.

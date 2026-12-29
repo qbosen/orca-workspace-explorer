@@ -116,7 +116,6 @@ export type ModelCatalog = {
 
 export type LaunchSurface = 'chat' | 'terminal'
 
-export const THREADS_KEY = 'nativeThreads:v1'
 export const REMOTE_ICONS_KEY = 'remoteIcons:v1'
 export function embeddedIcon(src: string): boolean {
   return src.length <= 350000 && /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/]+=*$/i.test(src)
@@ -133,15 +132,6 @@ export type AgentLaunch = {
   /** Left out: Orca uses the person's Chat | CLI choice for the agent. */
   surface?: LaunchSurface
 }
-
-/**
- * Colours of Orca's left sidebar, as CSS values the panel can use: its fill, its hover fill, and the fill and
- * border of the open workspace's card. `null` for the last two means the theme sets none (Orca then derives them).
- */
-export type SidebarLook = { background: string; accent: string; active: string | null; activeBorder: string | null }
-
-/** The look for each theme base; `null` where it cannot be known and the panel estimates. */
-export type SidebarLooks = { light: SidebarLook | null; dark: SidebarLook | null }
 
 /** One upright face of a plugin's font, as base64 data for a panel `@font-face`. */
 export type FontFace = { weight: string; mime: string; data: string }
