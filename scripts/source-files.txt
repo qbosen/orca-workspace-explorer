@@ -11,6 +11,8 @@ THIRD_PARTY_NOTICES.md
 build.py
 docs/decisions.md
 docs/display-options.md
+docs/features.md
+docs/features.zh-CN.md
 docs/host-api.md
 docs/host-data.md
 docs/launching.md

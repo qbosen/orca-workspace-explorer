@@ -8,6 +8,8 @@ Browse a worktree above while keeping recent conversations in view below. This i
 
 ## Choose an edition
 
+[Compare Community and Dev features on Windows, Linux and macOS](docs/features.md)
+
 Use **Community** for catalog updates and navigation through public Orca interfaces. Choose **Dev** if you need native Bot portraits and folders, group rooms or a shortcut to an existing tab. Both editions support project trees, favorites, search and chat filters. Neither guarantees that a paired Bot chat becomes visible on this computer.
 
 | | Community | Dev (this branch) |
