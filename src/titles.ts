@@ -6,7 +6,7 @@ import { childEnv, findCommand } from './catalog/run'
 import type { AgentText } from './types'
 
 /** The parts of an `agents.list` row this module reads. */
-export type AgentRow = { title: string | null; task?: { title: string } | null }
+type AgentRow = { title: string | null; task?: { title: string } | null }
 
 /** The first agent's title (the host lists the newest state first), or its open task's title; none for an agent with neither. */
 export function titleOf(agents: readonly AgentRow[]): string | undefined {
@@ -23,7 +23,7 @@ export function normalizePath(path: string): string {
 }
 
 /** The folder with symlinks resolved (`/tmp` is `/private/tmp` on macOS); a folder that is gone keeps its normalized spelling. */
-export async function realPath(path: string): Promise<string> {
+async function realPath(path: string): Promise<string> {
   try {
     return await realpath(path)
   } catch {
@@ -34,7 +34,7 @@ export async function realPath(path: string): Promise<string> {
 const MESSAGE_MAX = 240
 
 /** A reply as one line: line breaks become spaces and Markdown emphasis marks go; cut at `MESSAGE_MAX`. */
-export function oneLine(message: string): string {
+function oneLine(message: string): string {
   return message.replace(/[*`]/g, '').replace(/\s+/g, ' ').trim().slice(0, MESSAGE_MAX)
 }
 

@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
-  "id": "workspace-explorer",
-  "name": "Workspace Explorer",
+  "id": "workspace-explorer-dev",
+  "name": "Workspace Explorer (Dev)",
   "version": "0.5.16",
-  "description": "Explore worktrees and bots, organize favorites in folders, and filter chats by source and status in customizable rows of tabs.",
+  "description": "Dev build with native Bot portraits and tab navigation. Uses Orca's internal runtime credential and private APIs to change tabs and layouts.",
   "author": {
     "name": "Workspace Explorer contributors"
   },
@@ -61,10 +61,10 @@
   "contributes": {
     "panels": [
       {
-        "id": "workspace-explorer",
-        "title": "Workspace Explorer",
+        "id": "workspace-explorer-dev",
+        "title": "Workspace Explorer (Dev)",
         "icon": {
-          "path": "M3 4a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v2H3z M3 11h10v7H9l-5 4v-4a1 1 0 0 1-1-1z M14 15.5L23 11l-4.5 10-1-4.5z",
+          "path": "M3 4a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v2H3z M3 11h10v7H9l-5 4v-4a1 1 0 0 1-1-1z M14 12h4a5 5 0 0 1 0 10h-4z M17 15v4h1a2 2 0 0 0 0-4z",
           "viewBox": "0 0 24 24",
           "mode": "fill"
         },

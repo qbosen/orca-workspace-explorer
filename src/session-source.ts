@@ -340,7 +340,8 @@ export async function openTarget(
   rpc: OrcaCall = callOrca,
   cli: Cli = run,
   useThreads = false,
-  current: Current = () => true
+  current: Current = () => true,
+  stillAllowed: () => Promise<boolean> = async () => true
 ) {
   switch (target.kind) {
     case 'workspace':
@@ -355,7 +356,7 @@ export async function openTarget(
         if (!useThreads)
           return { opened: false as const, notice: 'Floating 原生定位未启用。', askThreads: true as const }
         const activate = await locateFloatingThread(rpc, cli, target.sessionId, tabId)
-        if (!current()) return { opened: false as const, notice: '' }
+        if (!(await stillAllowed()) || !current()) return { opened: false as const, notice: '' }
         return activate()
       }
       if (!floating && target.sessionId && target.workspaceId)
@@ -466,7 +467,7 @@ export async function openTarget(
 export function sessionService(host: OrcaWorkerApi['host'], allowed: () => Promise<boolean>) {
   const avatars = createAvatarReader(callOrca)
   let latestPick = 0
-  let switching = false
+  let switching: string | null = null
   let targets = new Map<string, Target>()
   let pending: Promise<SessionIndex> | null = null
   let remote: Inventory[] = []
@@ -508,18 +509,20 @@ export function sessionService(host: OrcaWorkerApi['host'], allowed: () => Promi
       })),
     open: async (key: string) => {
       const target = targets.get(key)
-      if (!target) throw new Error('会话已变更，请刷新后重试')
+      // A duplicate Floating click must not invalidate the locate already in progress.
+      if (target && switching === key) return { opened: false as const, notice: '' }
       const pick = ++latestPick
+      if (!target) throw new Error('会话已变更，请刷新后重试')
       if (target.kind !== 'tab' || target.worktree !== FLOATING_WORKSPACE_ID || !target.sessionId)
         return openTarget(target, host, callOrca, run, false, () => pick === latestPick)
       if (process.platform !== 'darwin')
         return { opened: false as const, notice: '当前平台请从 Orca 原生 Threads 进入浮动对话。' }
       if (switching) return { opened: false as const, notice: '正在定位浮动对话。' }
-      switching = true
+      switching = key
       try {
-        return await openTarget(target, host, callOrca, run, await allowed(), () => pick === latestPick)
+        return await openTarget(target, host, callOrca, run, await allowed(), () => pick === latestPick, allowed)
       } finally {
-        switching = false
+        switching = null
       }
     }
   }

@@ -1,9 +1,9 @@
 import type { JsonValue } from 'orca'
 import '../protocol'
 
-// Only signal the worker after Orca has accepted the edit. The worker rereads
-// its own keys and never accepts a file path or arbitrary JSON from the frame.
+// The worker serializes allowlisted edits with startup recovery. Snapshot failures
+// must never prevent the underlying Orca preference from being saved.
 export async function savePreference(key: string, value: JsonValue): Promise<void> {
-  await orca.storage.set(key, value)
+  await orca.plugin.request('preferences.write', { key, value })
   await orca.plugin.request('preferences.backup')
 }

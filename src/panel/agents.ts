@@ -82,5 +82,5 @@ export function parseStoredAgents(value: unknown): InstalledAgent[] | null {
     const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : agentLabel(raw.id)
     agents.push({ id: raw.id, name })
   }
-  return agents.length > 0 ? agents : null
+  return agents.length > 0 || value.length === 0 ? agents : null
 }

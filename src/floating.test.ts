@@ -153,13 +153,19 @@ function harness(
     }
   }
   return {
-    open: () => openTarget(selectedTarget(), desktop(commands), tabList, cli, true),
+    open: (allowed = async () => true) => openTarget(selectedTarget(), desktop(commands), tabList, cli, true, undefined, allowed),
     commands,
     clicks: () => clicks
   }
 }
 
-test('a real desktop selection requires one native thread activation, a visible panel and the matching host tab', async () => {
+test('revoking permission during a Floating lookup prevents the simulated click', async () => {
+  const h = harness()
+  assert.equal((await h.open(async () => false)).opened, false)
+  assert.equal(h.clicks(), 0)
+})
+
+test('the synthetic Floating flow requires one activation, a visible panel and the matching host tab', async () => {
   const h = harness()
   const result = await h.open()
   assert.ok(result.opened)

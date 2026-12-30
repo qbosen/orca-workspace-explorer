@@ -21,7 +21,7 @@ test('brand lookup matches known Orca aliases without accepting names or arbitra
 test('parseStoredAgents keeps valid entries, fills missing names, and rejects corrupt cache', () => {
   assert.equal(parseStoredAgents(null), null)
   assert.equal(parseStoredAgents('gemini'), null)
-  assert.equal(parseStoredAgents([]), null)
+  assert.deepEqual(parseStoredAgents([]), [])
   assert.equal(parseStoredAgents([{ id: 'bad id' }]), null)
   assert.deepEqual(
     parseStoredAgents([

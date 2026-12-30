@@ -394,7 +394,7 @@ export function buildIndex(data: Inventory, targets: Map<string, Target>): Sessi
     partial: data.partial
   }
   if (data.folders) index.folders = data.folders
-  const locations = indexWorkspaces(data, targets, index)
+  const { threadMap, ...locations } = indexWorkspaces(data, targets, index)
   const chatStatus = (c: Chat): Status => {
     if (c.closed) return 'closed'
     const live = locations.bySession.get(c.liveSessionId || c.chatId)
@@ -404,6 +404,11 @@ export function buildIndex(data: Inventory, targets: Map<string, Target>): Sessi
   const context = { ...locations, targets, index, chatStatus }
   const memberRooms = indexGroups(data, context)
   indexBots(data, context, memberRooms)
+  // Bot claims belong to physical panes. Copy the chosen pane only after all
+  // claims settle, keeping the conversation's unread mark off sibling panes.
+  index.threads = [...threadMap.values()]
+    .sort((a, b) => b.time - a.time)
+    .map(({ pane, detail, unread }) => ({ ...pane, detail, ...(unread ? { unread: true } : {}) }))
   return index
 }
 
@@ -437,7 +442,7 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
   const terminalSets = new Map<string, Terminal[]>()
   const layouts = new Map(data.snapshots.map((s) => [s.worktree, s]))
   const key = (...ids: string[]) => JSON.stringify([server ?? '', ...ids])
-  const threadMap = new Map<string, { row: Item; time: number }>()
+  const threadMap = new Map<string, { pane: Item; time: number; detail: string; unread?: boolean }>()
   for (const a of data.agents) {
     const rows = activity.get(a.worktreeId) ?? []
     rows.push(a)
@@ -567,19 +572,14 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
         (item.kind === 'chat' || a)
       ) {
         const old = threadMap.get(token)
-        if (
-          !old ||
-          (item.state === 'working' && old.row.state !== 'working') ||
-          (time > old.time && old.row.state !== 'working')
-        ) {
+        if (!old || (old.pane.state !== 'working' && (item.state === 'working' || time > old.time))) {
           threadMap.set(token, {
+            pane: item,
             time,
-            row: { ...item, detail: [project || title, !project && item.detail, server].filter(Boolean).join(' · ') }
+            detail: [project || title, !project && item.detail, server].filter(Boolean).join(' · '),
+            unread: item.unread || old?.unread
           })
-        }
-        // Multiple panes can represent the same conversation. Keep a positive
-        // per-pane unread mark even if the displayed target is another pane.
-        if (item.unread || old?.row.unread) threadMap.get(token)!.row.unread = true
+        } else if (item.unread) old.unread = true
       }
       add(item, tab, token)
     }
@@ -690,12 +690,10 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
     root.count = count(states, uncertain || partial)
     if (!owned.has(id) && !w?.botHome) index.workspaces[workspaceId] = root
   }
-  index.threads = [...threadMap.values()].sort((a, b) => b.time - a.time).map((v) => v.row)
-
-  return { key, work, byPane, bySession, byWorkspace, homeChats, owned, nativeRows, childrenByParent }
+  return { key, work, byPane, bySession, byWorkspace, homeChats, owned, nativeRows, childrenByParent, threadMap }
 }
 
-type Context = ReturnType<typeof indexWorkspaces> & {
+type Context = Omit<ReturnType<typeof indexWorkspaces>, 'threadMap'> & {
   targets: Map<string, Target>
   index: SessionIndex
   chatStatus: (chat: Chat) => Status

@@ -6,30 +6,54 @@
 
 ![双面板预览，使用示例数据](images/cover.jpg)
 
-## 安装
+## 如何选择版本
+
+需要市场更新和公开接口导航时，选择**社区版**。需要原生机器人头像、文件夹、群聊房间或原标签定位时，选择 **Dev 版**。两版都支持项目树、收藏、搜索和对话筛选，也都无法保证配对主机上的机器人会话会在本机窗口选中。
+
+| | 社区版 | Dev 版（当前分支） |
+| --- | --- | --- |
+| 安装来源 | [Orca 社区目录](https://orca.dev/plugins/qbosen/orca-workspace-explorer) | GitHub 的 `develop` 分支或本地目录 |
+| 安装标识 | `qbosen.workspace-explorer` | Git 安装为 `qbosen.workspace-explorer-dev`，目录安装为 `local.workspace-explorer-dev` |
+| 项目对话 | 打开工作区，手动选择对话 | 选中原标签，或尝试恢复符合条件的对话 |
+| 机器人和浮动对话 | 显示首字，按主机分组。浮动对话从 Threads 打开 | 有原生数据时显示，可选择启用 macOS 辅助功能定位 Threads |
+| 本机备份 | `~/.config/workspace-explorer/` | `~/.config/workspace-explorer-dev/` |
+
+### 授权前请先了解 Dev 版的访问范围
+
+Dev 版以当前系统账户的权限运行受信任的工作进程。它会读取 Orca 内部运行时凭据，通过私有 IPC 查询机器人、激活标签、恢复会话和改变布局。这些写操作不符合[社区审核要求](https://github.com/qbosen/orca-workspace-explorer/issues/1)。在 macOS 上，它还会读取 `profile-state.db` 匹配侧栏配色。发送新建工作区快捷键时会使用辅助功能，不再逐次确认。可选的浮动对话定位会读取窗口文字。详见 [Dev 版安全说明](SECURITY.md)和[社区版 0.5.17 安全说明](https://github.com/qbosen/orca-workspace-explorer/blob/v0.5.17/SECURITY.md)。
+
+### 从 GitHub 安装 Dev 版
+
+需要 Orca 桌面版 1.4.321 或更新版本。Linux 上请将 `orca` 换成 `orca-ide`。先确认仓库已有 `develop` 分支，并检查该分支的[插件清单](orca-plugin.json)使用 `workspace-explorer-dev`。省略分支时，Orca 优先选择最新稳定标签。历史标签 0.5.16 使用的是旧标识。
+
+```sh
+orca plugin install qbosen/orca-workspace-explorer@develop --json
+```
+
+核对来源、提交与权限，确认信任该版本后再使用 Orca 返回的授权命令。安装完成后检查标识和来源，然后打开面板。
+
+```sh
+orca plugin list --json
+orca plugin open qbosen.workspace-explorer-dev
+```
+
+运行 `orca plugin update qbosen.workspace-explorer-dev` 会跟随分支更新，可能沿用已有授权。如需锁定核验过的版本，安装时把 `develop` 换成完整的提交 SHA。安装社区版请用 `orca plugin install qbosen.workspace-explorer --catalog community`。
+
+### 将社区版设置导入 Dev 版
+
+1. 在社区版保存设置。先备份两边的目录。旧目录版 0.5.16 也写过社区版目录，若两版都用过，请核对备份来源。
+2. 在同一 Orca 配置下打开 Dev 版，选择「显示设置 → 从社区版导入设置」，核对变更数量。选择「取消」会保留 Dev 版现有配置。
+3. 选择「确认导入」后，来源中已有的收藏及目录、项目分组、排序、显示偏好、语言和对话页签等会一次性替换对应设置。**空收藏列表会清空已有收藏。** 来源缺失的设置以及当前授权、消息预览方式和模型选择保持原样。
+
+导入不会修改来源文件，也不会在后台同步。市场版 0.5.17 能提供备份，尚无从 Dev 版导入的入口。Git 和目录安装的 Dev 版共用备份目录，建议只选一种来源。若切换文件夹后 Orca 恢复了另一版面板，可以在「设置 → 插件」里停用不用的版本。卸载会删除对应的 Orca 存储。
+
+## 本地开发与平台支持
 
 需要 Orca 桌面版 1.4.321 或更新版本。本版的验证环境为 macOS 和 Orca 1.4.326。Windows 和 Linux 尚未验证，主题匹配和新建工作树窗口依赖 macOS 工具。插件使用受信任的本地进程和 Orca 内部接口，请先阅读[数据和权限](#数据和权限)。
 
-### 从 GitHub 安装
+### 从本地目录安装 Dev 版
 
-```sh
-orca plugin install qbosen/orca-workspace-explorer@v0.5.16
-```
-
-请核对命令行提示的来源和权限。确认授权后，在右侧栏选择 Workspace Explorer，或运行 `orca plugin open qbosen.workspace-explorer`。若要跟随最新稳定版本，安装时省略 `@v0.5.16`。
-
-### 从本地目录安装
-
-下载[源码包和校验文件](https://github.com/qbosen/orca-workspace-explorer/releases/tag/v0.5.16)，核对校验值后解压。在包含 `orca-plugin.json` 的目录中运行以下命令。
-
-```sh
-orca plugin validate .
-orca plugin install .
-```
-
-检查 Orca 显示的插件来源和权限。决定信任后，按 CLI 提示确认授权。安装完成后，在右侧栏选择 Workspace Explorer，或运行 `orca plugin open local.workspace-explorer`。从本地目录安装时，更新源码后运行 `orca plugin update local.workspace-explorer`。
-
-GitHub 版与本地版使用独立的 Orca 存储，同一 Orca 配置下的安装项共用[本地备份](#本地配置)。建议只启用一个版本。运行 `orca plugin list` 可查看安装标识。
+本地开发时可在固定的 `develop` 源码目录运行 `orca plugin validate .` 和 `orca plugin install .`。核对权限后打开 **Workspace Explorer (Dev)**，图标带 D。目录安装的标识为 `local.workspace-explorer-dev`。更新前先核对 `source.reference` 和分支，再运行 `orca plugin update local.workspace-explorer-dev`。
 
 ## 界面语言
 
@@ -39,13 +63,13 @@ GitHub 版与本地版使用独立的 Orca 存储，同一 Orca 配置下的安�
 
 没有已保存的配置或备份时，插件使用[默认设置](src/panel/local-config.ts)，包括紧凑行高、60/40 分栏、机器人的默认分组和空收藏。
 
-插件在 Orca 中保存偏好，并在本机的 `~/.config/workspace-explorer/<配置标识>/` 下备份。配置标识取自 Orca 数据目录。主文件 `config.json` 保存收藏和目录、分组、排序、折叠状态、分栏、显示选项及上次选择的模型与推理强度。0.5.16 起，页签规则和换行布局单独保存在 `tabs/config.json`。聊天内容、搜索词、提示词、缓存、联网和辅助功能授权都不进入备份。
+插件在 Orca 中保存偏好，并在本机的 `~/.config/workspace-explorer-dev/<配置标识>/` 下备份。配置标识取自 Orca 数据目录。主文件 `config.json` 保存收藏和目录、分组、排序、折叠状态、分栏、显示选项及上次选择的模型与推理强度。0.5.16 起，页签规则和换行布局单独保存在 `tabs/config.json`。聊天内容、搜索词、提示词、缓存、联网和辅助功能授权都不进入备份。
 
 两个文件各保留最多 20 份历史快照，主文件损坏时按时间从新到旧检查。启动时只补回缺失的设置，主动清空的收藏仍为空。清空前的收藏和通用设置另存为 `before-clear.json`。
 
-升级或回退前，请停用插件并私下备份整个配置目录。0.5.16 首次启动时会迁移开发版写入主文件的页签配置。请等迁移完成后再回退。原始 0.5.15 发行包可以恢复通用设置，忽略独立的页签目录。重新升级后，插件会从该目录补回缺失的页签设置。避免混用版本号相同的不同开发包。
+从旧目录版迁移时，先用 `orca plugin list --json` 核对安装标识和 `source.reference`。`local.workspace-explorer` 与 Dev 版使用独立的 Orca 存储，更新旧安装项不会把它迁到新标识。请先保留旧安装和备份，停用旧面板，单独安装 Dev 版，导入后核对收藏和页签。若用过试验目录 `~/.config/workspace-explorer-local/`，请保留其中的快照。Dev 版不会自动读取该目录。
 
-迁移到空白配置时，在启动插件前按原目录结构复制两个配置文件。手动修改会导致校验失败。同一 Orca 配置下的多个安装项共用备份目录，建议只启用一个。卸载后备份仍保留，文件可能含项目路径和自定义名称，请妥善保管。
+迁移到空白配置时，在启动插件前按原目录结构复制两个配置文件。手动修改会导致校验失败。本分支和社区版各自备份。卸载后备份仍保留，文件可能含项目路径和自定义名称，请妥善保管。
 
 ## 怎么用
 

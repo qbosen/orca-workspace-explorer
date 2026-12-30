@@ -1,5 +1,13 @@
 # Workspace Explorer
 
+## develop · Unreleased
+
+- Use the separate `workspace-explorer-dev` plugin and panel IDs and a dedicated backup directory. Preview and import community settings from Display options.
+
+### 简体中文
+
+- Dev 版使用独立的插件和面板标识 `workspace-explorer-dev`，单独保存备份。可从显示设置预览并导入社区版设置。
+
 ## 0.5.16 · 2026-12-29
 
 ### First public release

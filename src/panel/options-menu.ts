@@ -7,6 +7,7 @@ import { setTip } from './tooltip'
 import { inlineKinds, type InlineChildren } from './local-config'
 
 export type OptionsMenuOptions = {
+  onImport: (button: HTMLButtonElement) => void
   onLanguage: (language: Language) => void
   group: GroupMode
   onGroup: (mode: GroupMode) => void
@@ -204,9 +205,40 @@ export function buildOptionsMenu(options: OptionsMenuOptions): HTMLElement {
     folderOptions,
     toggleRow('加载外部项目图标', '从 GitHub 加载头像，从 Google 加载网站图标。请求可能包含仓库所有者名称或网站域名。', 'open', options.remoteIcons, options.onRemoteIcons)
   )
+  const load = el('button', 'options-toggle')
+  load.type = 'button'
+  load.setAttribute('aria-haspopup', 'dialog')
+  load.textContent = t('从社区版导入设置')
+  load.addEventListener('click', () => options.onImport(load))
+  root.append(separator.cloneNode(), load)
   root.addEventListener('keydown', (event) => {
     if (event.key === 'Tab' && !event.shiftKey && document.activeElement === root.lastElementChild) closePopover()
   })
+  return root
+}
+
+export function confirmImport(title: string, summary: string, apply: () => void): HTMLElement {
+  const root = el('div', 'edit-form')
+  root.setAttribute('role', 'alertdialog')
+  root.setAttribute('aria-label', title)
+  const heading = el('div', 'options-title')
+  heading.textContent = title
+  const note = el('div', 'confirm-text')
+  note.id = 'import-summary'
+  note.textContent = summary
+  root.setAttribute('aria-describedby', note.id)
+  const actions = el('div', 'confirm-actions')
+  const cancel = el('button', 'btn')
+  cancel.type = 'button'
+  cancel.textContent = t('Cancel')
+  cancel.dataset.autofocus = ''
+  cancel.onclick = closePopover
+  const submit = el('button', 'btn primary')
+  submit.type = 'button'
+  submit.textContent = t('确认导入')
+  submit.onclick = apply
+  actions.append(cancel, submit)
+  root.append(heading, note, actions)
   return root
 }
 

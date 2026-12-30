@@ -5,8 +5,6 @@ import { childEnv } from './catalog/run'
 import { LAUNCH_FAILURE, type AgentLaunch } from './types'
 import { findOrcaCli, worktreeSelector } from './worktree'
 
-export { worktreeSelector }
-
 const LAUNCH_TIMEOUT_MS = 60_000
 
 export function launchArgs(launch: AgentLaunch): string[] {

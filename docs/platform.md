@@ -17,14 +17,14 @@ This file records historical upstream platform observations and the current Work
 
 ## Panel and worker
 
-- Manifest: `orca-plugin.json`. `id` must be kebab-case (`a-z`, `0-9`, dashes; no dots — Orca adds the `local.` or author prefix itself; checked 2026-11-19). `orca plugin validate .` checks the manifest; `orca plugin test .` does not. Panel `workspace-explorer` is `ui: html` with entry `src/panel/index.html`, which loads `main.ts` as a module; Orca transpiles `.ts`, there is no build step. The worker (`main`) is `trusted-worker`.
+- Manifest: `orca-plugin.json`. `id` must be kebab-case (`a-z`, `0-9`, dashes; no dots — Orca adds the `local.` or author prefix itself; checked 2026-11-19). `orca plugin validate .` checks the manifest; `orca plugin test .` does not. Panel `workspace-explorer-dev` is `ui: html` with entry `src/panel/index.html`, which loads `main.ts` as a module; Orca transpiles `.ts`, there is no build step. The worker (`main`) is `trusted-worker`.
 - With a `.ts` entry Orca serves a bare page (`<div id="root">` plus the module), so the panel stays white until every module has loaded. `index.html` sets `--panel-bg` and the page background for the first paint (2026-11-17). It needs no `<!doctype html>`: Orca's shell (`buildPluginGuestShellHtml`) puts one before it, and the panel runs in standards mode (`document.compatMode` is `CSS1Compat`, checked 2026-11-17).
 - Orca mounts a panel only while its tab is shown (`right-sidebar-panel-content.tsx`): every tab switch is a fresh document, module load and `tree.load` (checked 2026-11-17, Orca 1.4.261).
-  - The panel sets `"whenHidden": "keep"` (Orca 1.4.291+): the page usually survives a tab switch, keeping scroll and filter. It is only a hint (Orca keeps a few hidden pages and may close one), so the `tree:v1` cache stays. On becoming visible the page reloads via `visibilitychange` and `pointerenter` (`main.ts`).
+  - The panel sets `"whenHidden": "keep"` (Orca 1.4.291+): the page usually survives a tab switch, keeping scroll and filter. It is only a hint (Orca keeps a few hidden pages and may close one), so the `tree:v2` cache stays. On becoming visible the page reloads via `visibilitychange` and `pointerenter` (`main.ts`).
   - The panel tab uses a single monochrome SVG path from the folder, message and navigation arrow in `images/icon.svg`.
-- Orca stops an idle worker after 5 minutes (`PLUGIN_WORKER_IDLE_REAP_MS`). A cold `tree.load` measured 1.2-1.9 s while it waited for looks, 0.8 s since it does not (worker start alone; checked 2026-11-17); a warm one about 20 ms; modules load in about 90 ms. So the panel draws the last tree from `orca.storage` key `tree:v1` first (shown at about 105 ms, checked 2026-11-17). Panel `orca.storage` is served by Orca's main process, not the worker.
+- Orca stops an idle worker after 5 minutes (`PLUGIN_WORKER_IDLE_REAP_MS`). A cold `tree.load` measured 1.2-1.9 s while it waited for looks, 0.8 s since it does not (worker start alone; checked 2026-11-17); a warm one about 20 ms; modules load in about 90 ms. So the panel draws the last tree from `orca.storage` key `tree:v2` first (shown at about 105 ms, checked 2026-11-17). Panel `orca.storage` is served by Orca's main process, not the worker.
 - `orca.storage` limits: 256 KiB per value, 5 MiB total (`plugin-host-api-storage-schemas.ts`). Uploaded project images came at up to 216 KB each (tree 503 KB), so the panel shrinks them to 48 px on a canvas (`thumbs.ts`) before drawing and caching; the cached tree is 40 KB (2026-11-17).
-- Timing the panel: `console.warn` from the frame shows in `orca plugin logs`; `orca plugin restart local.workspace-explorer` gives a cold worker; switching to another plugin's panel with `orca plugin open <key>` and back remounts ours.
+- Timing the panel: `console.warn` from the frame shows in `orca plugin logs`; `orca plugin restart local.workspace-explorer-dev` gives a cold worker; switching to another plugin's panel with `orca plugin open <key>` and back remounts ours.
 - The panel imports only `orca`, `orca/*` and relative files. Worker bare imports resolve as Node, but there is no `node_modules`; `orca/worker` is types only.
 - Panel and worker talk through `declare module 'orca'` interfaces (`PluginRequests`, `PluginPanelEvents`) in `src/protocol.ts`. Worker side: `orca.panels.handle` and `orca.panels.post`. Panel side: `orca.plugin.request` and `orca.plugin.on`.
 - Worker answers must be plain JSON. A key set to `undefined` fails with `answered with a non-JSON value`: leave the key out. Handler literals need `as const` (`{ opened: true as const }`) to satisfy the declared type.
@@ -37,11 +37,11 @@ Workspace Explorer requires Orca 1.4.321. See [SECURITY.md](../SECURITY.md) for 
 
 ## Dev loop
 
-- Development watch reloads changed files. For an installed folder, use `orca plugin update local.workspace-explorer` after verifying the new source.
+- Development watch reloads changed files. For an installed folder, use `orca plugin update local.workspace-explorer-dev` after verifying the new source.
 - `orca plugin dev reload .` printed `already approved` and needed no `--approve` (checked 2026-11-19). On 2026-11-17 it asked for approval on every reload, so the fingerprint may still be needed after the capability set changes: it is in `error.data.approvalFingerprint`, and the call is `--approve <fingerprint>`. `plugin dev watch` streams logs and reloads until Ctrl-C.
-- `orca plugin shot` takes the plugin key (`local.workspace-explorer`), not a path, and ignores `--act` for HTML panels. `--theme` needs a hidden window; `--height` and `--in-place` are editor-only.
+- `orca plugin shot` takes the plugin key (`local.workspace-explorer-dev`), not a path, and ignores `--act` for HTML panels. `--theme` needs a hidden window; `--height` and `--in-place` are editor-only.
 - `orca plugin dev request . <name> --data '<json>' --json` calls a worker handler directly. Use it to test the worker without the UI.
-- `orca plugin logs local.workspace-explorer` shows `[frame]` and worker errors. A blank panel is a module load failure until the log says otherwise.
+- `orca plugin logs local.workspace-explorer-dev` shows `[frame]` and worker errors. A blank panel is a module load failure until the log says otherwise.
 - Live right-click and hover checks need computer use: pass `target: { scope: "app", pid, target_id }` and the `coordinate_token` from the latest screenshot. `pid` and `target_id` change when Orca restarts.
 - A test run leaves tabs behind (`orca agent launch` opens real ones). Close them with `orca terminal close --terminal <handle> --tab`.
 
@@ -52,6 +52,8 @@ Workspace Explorer requires Orca 1.4.321. See [SECURITY.md](../SECURITY.md) for 
 - Plugins get only 5 events (`PLUGIN_EVENT_NAMES`, same on 1.4.261; not rechecked on 1.4.263): no event for project add, rename, icon or colour. Orca's own `repos:changed` goes to its window only (checked 2026-11-17).
 
 ## Community listing
+
+Use the `official` checkout for the community directory. This `develop` checkout keeps the full navigation behavior under the distinct `workspace-explorer-dev` manifest ID. A Git installation follows the named branch or a pinned commit. Never publish stable tags from this checkout.
 
 Use the [listing instructions](https://onorca.dev/plugins/add/) and [listing policy](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-listing-policy.md) for the candidate revision.
 

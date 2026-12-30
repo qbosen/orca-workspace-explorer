@@ -139,6 +139,8 @@ src/panel/style.ts
 src/panel/thumbs.ts
 src/panel/tooltip.ts
 src/panel/view.ts
+src/panel/workspace-selection.test.ts
+src/panel/workspace-selection.ts
 src/plugin-files.test.ts
 src/plugin-files.ts
 src/pluginfont.test.ts

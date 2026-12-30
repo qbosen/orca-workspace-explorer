@@ -6,32 +6,56 @@ Browse a worktree above while keeping recent conversations in view below. This i
 
 ![Workspace Explorer with a sample project tree and recent conversations](images/cover.jpg)
 
-## Install
+## Choose an edition
+
+Use **Community** for catalog updates and navigation through public Orca interfaces. Choose **Dev** if you need native Bot portraits and folders, group rooms or a shortcut to an existing tab. Both editions support project trees, favorites, search and chat filters. Neither guarantees that a paired Bot chat becomes visible on this computer.
+
+| | Community | Dev (this branch) |
+| --- | --- | --- |
+| Install source | [Orca community catalog](https://orca.dev/plugins/qbosen/orca-workspace-explorer) | GitHub branch `develop` or a local folder |
+| Installed key | `qbosen.workspace-explorer` | `qbosen.workspace-explorer-dev` from Git, `local.workspace-explorer-dev` from a folder |
+| Project chat | Open the workspace, then select the chat | Select the original tab or try to restore an eligible chat |
+| Bots and Floating | Initials and host groups. Open Floating chats in Threads. | Native data when available. Optional macOS Accessibility for Threads. |
+| Local backups | `~/.config/workspace-explorer/` | `~/.config/workspace-explorer-dev/` |
+
+### Before approving Dev
+
+Dev runs a trusted worker with your OS account’s privileges. It reads Orca’s internal runtime credential and makes private IPC calls to inspect Bots, activate tabs, restore sessions and change layouts. These writes fall outside the [community review requirements](https://github.com/qbosen/orca-workspace-explorer/issues/1). On macOS it also reads `profile-state.db` for sidebar colors. The native workspace shortcut uses Accessibility without a separate confirmation each time. Optional Floating navigation can read window text. See [Dev access and privacy](SECURITY.md) and the [Community 0.5.17 security notes](https://github.com/qbosen/orca-workspace-explorer/blob/v0.5.17/SECURITY.md).
+
+### Install Dev from GitHub
+
+Use Orca Desktop 1.4.321 or later. On Linux substitute `orca-ide` for `orca`. Check that the repository offers `develop` and that its [manifest](orca-plugin.json) declares `workspace-explorer-dev`. Without a ref, Orca prefers the latest stable tag. The historical 0.5.16 tag has a different ID.
+
+```sh
+orca plugin install qbosen/orca-workspace-explorer@develop --json
+```
+
+Review the source, commit and access request. Use Orca’s approval command only if you trust this revision. After installation, verify the key and source, then open the panel.
+
+```sh
+orca plugin list --json
+orca plugin open qbosen.workspace-explorer-dev
+```
+
+`orca plugin update qbosen.workspace-explorer-dev` follows the branch and may retain approval. To stay on a reviewed revision, replace `develop` in the install command with its full commit SHA. For Community, use `orca plugin install qbosen.workspace-explorer --catalog community`.
+
+### Bring Community settings into Dev
+
+1. In Community, save your settings. Back up both directories first. The old 0.5.16 folder build also wrote to the Community directory, so check the source if you used both.
+2. In Dev under the same Orca profile, open **Display options → Import community settings**. Review the counts. **Cancel** leaves Dev unchanged.
+3. Choose **Import** to replace matching settings once. Favorites and folders, project groups, sorting, display options, language and chat tabs are copied when present. **An empty favorites list clears existing favorites.** Missing keys, permissions, message preview mode and model choices stay unchanged.
+
+The source files stay untouched. There is no background sync. Community 0.5.17 can supply a backup but cannot import Dev settings. Git and folder installations of Dev use the same backup directory, so choose one. If Orca restores another panel for a folder, disable the unused edition in Settings → Plugins. Uninstalling removes its Orca store.
+
+## Local development and platform support
 
 Use Orca Desktop 1.4.321 or later. This release was tested on macOS with Orca 1.4.326. Windows and Linux have not been validated. Theme matching and workspace creation use macOS-specific tools. The plugin depends on internal APIs that can change between versions.
 
 **Review the [security notes](SECURITY.md) before approving the plugin.** Its trusted worker runs with your OS account's access. It uses the Orca CLI, the local runtime connection and configured paired hosts. Workspace actions can change or delete real worktrees. Agent prompts pass through process arguments. Keep secrets out of them. Agent initials are drawn locally. External project icon requests are separate and disabled by default.
 
-### From GitHub
+### Install Dev from a folder
 
-```sh
-orca plugin install qbosen/orca-workspace-explorer@v0.5.16
-```
-
-Check the repository and permissions in the CLI prompt before approving. Then select **Workspace Explorer** on the right or run `orca plugin open qbosen.workspace-explorer`. To follow the latest stable tag, omit `@v0.5.16` when installing.
-
-### From a local folder
-
-Download the [source ZIP and checksum](https://github.com/qbosen/orca-workspace-explorer/releases/tag/v0.5.16), verify the checksum and extract the ZIP. In the directory containing `orca-plugin.json`, run the following commands.
-
-```sh
-orca plugin validate .
-orca plugin install .
-```
-
-After approval, run `orca plugin open local.workspace-explorer`. To update this installation after changing the folder contents, run `orca plugin update local.workspace-explorer`.
-
-GitHub and local installations have separate Orca stores but share [backups](#local-preferences) in the same Orca profile. Keep only one active. Use `orca plugin list` to check the installed key.
+For local development, run `orca plugin validate .` and `orca plugin install .` in a dedicated `develop` checkout. Review access and open **Workspace Explorer (Dev)** with the D icon. The folder key is `local.workspace-explorer-dev`. Verify `source.reference` and the branch before running `orca plugin update local.workspace-explorer-dev`.
 
 ## Interface language
 
@@ -41,9 +65,9 @@ Open **Display options → Language** at the top right and select **中文** or 
 
 Workspace Explorer uses Orca's own store for normal operation. With no saved settings or backup it starts with compact rows, a 60/40 split, native bot groups and empty favorites.
 
-The worker saves shared preferences under `~/.config/workspace-explorer/<profile>/config.json`. Version 0.5.16 keeps tab rules and row breaks in `tabs/config.json` within that directory. Each file has up to 20 historical snapshots. Clearing all favorites preserves the previous shared settings in `before-clear.json`. Startup fills missing keys only. An intentionally empty list stays empty.
+The worker saves shared preferences under `~/.config/workspace-explorer-dev/<profile>/config.json`. Version 0.5.16 keeps tab rules and row breaks in `tabs/config.json` within that directory. Each file has up to 20 historical snapshots. Clearing all favorites preserves the previous shared settings in `before-clear.json`. Startup fills missing keys only. An intentionally empty list stays empty.
 
-Before upgrading or rolling back, disable the plugin and make a private copy of the entire backup directory. Version 0.5.16 imports inline tab settings from development builds on startup. Let that migration finish before returning to the original 0.5.15 package. The older package can restore shared settings and ignores the separate tab folder. Reinstalling 0.5.16 restores missing tab settings from that folder. Avoid switching between development builds with the same version number.
+Before migrating from an older folder install, check the key and `source.reference` with `orca plugin list --json`. Updating `local.workspace-explorer` cannot migrate its Orca store to the new Dev key. Keep the old installation and backups, disable its panel, install Dev separately and check favorites and tabs after import. If you used the experimental `~/.config/workspace-explorer-local/` directory, keep its snapshots. Dev does not read that directory automatically.
 
 To migrate to a fresh profile, copy both configuration files with their directory structure before starting the plugin with empty storage. Manual edits invalidate the checksums. See [security and retention](SECURITY.md).
 

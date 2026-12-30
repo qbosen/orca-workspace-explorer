@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { language, setLanguage } from './i18n'
-import { defaultTabs, emptyTabText, matchesTab, moveEntry, tabName, tabPreview, tabRows, validTabs, visibleTab } from './conversation-tabs'
+import { defaultTabs, emptyTabText, matchesTab, moveEntry, resolveTabs, tabName, tabPreview, tabRows, validTabs, visibleTab } from './conversation-tabs'
 import { createLocalConfig } from './local-config'
 import type { Conversation } from './conversations'
 
@@ -62,6 +62,23 @@ test('a trailing break, hidden entries, selected tab and cross-row moves round t
   assert.ok(validTabs(saved))
   assert.deepEqual(createLocalConfig({ 'conversationTabs:v1': saved }).tabs, saved)
   assert.equal(moveEntry(entries, 1, 2), entries)
+})
+
+test('tab edits keep a visible selection and reject hiding or removing the last visible tab', () => {
+  const [all, unread] = defaultTabs().entries.filter(visibleTab)
+  const divider = { kind: 'break' as const, id: 'break' }
+  const hidden = { ...all, hidden: true }
+  const entries = [hidden, divider, unread]
+  const next = resolveTabs({ entries, active: all.id })!
+  assert.equal(next.active, unread)
+  assert.equal(next.onlyVisible, unread)
+  assert.deepEqual(next.layout, { entries, active: unread.id })
+  assert.ok(validTabs(next.layout))
+  assert.equal(resolveTabs({ entries: [hidden, divider], active: unread.id }), null)
+  assert.equal(resolveTabs({ entries: [hidden, divider, { ...unread, hidden: true }], active: unread.id }), null)
+  const restored = resolveTabs({ entries: [all, divider, unread], active: unread.id })!
+  assert.equal(restored.onlyVisible, null)
+  assert.equal(restored.active, unread)
 })
 
 test('reject corrupt layout, duplicate ids, hidden selections and unexpected backup content', () => {

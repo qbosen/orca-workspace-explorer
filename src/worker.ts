@@ -5,6 +5,9 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
 import { sessionService } from './session-source'
 import { createBackup } from './config-backup'
+import { DISPLAY_KEY } from './panel/local-config'
+import { parseDisplay } from './panel/display'
+import type { probeModels } from './catalog/probe'
 import { readSidebarLooks } from './apptheme'
 import { createLooksCache, fetchLooks, type LooksCache } from './appearance'
 import { fetchInstalledAgents } from './agents'
@@ -18,7 +21,7 @@ import { readFontFace } from './pluginfont'
 import { demoConfig, demoTexts, demoTree, isDemoMode } from './demo'
 import { THREADS_KEY, REMOTE_ICONS_KEY, type AgentText, type ProjectTree } from './types'
 
-export async function loadTree(orca: OrcaWorkerApi, looks: LooksCache): Promise<ProjectTree> {
+async function loadTree(orca: OrcaWorkerApi, looks: LooksCache): Promise<ProjectTree> {
   const [projects, workspaces] = await Promise.all([
     orca.host.call('project.list', {}),
     orca.host.call('workspace.list', { includeStatus: true })
@@ -62,7 +65,15 @@ export async function loadTitles(orca: OrcaWorkerApi, fetchAgents: () => Promise
   return Object.fromEntries(found.filter((entry): entry is readonly [string, AgentText] => entry[1] !== undefined))
 }
 
-export default function activate(orca: OrcaWorkerApi): void {
+type WorkerServices = {
+  looks?: typeof fetchLooks
+  texts?: typeof loadTitles
+  models?: typeof probeModels
+  launch?: typeof launchAgent
+}
+
+export default function activate(orca: OrcaWorkerApi, services: WorkerServices = {}): void {
+  let displayWrite: Promise<void> | undefined
   const backup = createBackup(orca.storage)
   orca.panels.handle('preferences.prepare', async () => {
     try {
@@ -70,6 +81,28 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { restored: (await backup.prepare()).restored }
     } catch {
       throw new Error('无法核对本地备份，已保留 Orca 中的设置。请检查本地配置目录。')
+    }
+  })
+  orca.panels.handle('preferences.write', async ({ key, value }) => {
+    const write = backup.write(key, value)
+    if (key === DISPLAY_KEY) displayWrite = write
+    await write
+    return { ok: true as const }
+  })
+  orca.panels.handle('preferences.previewImport', async () => {
+    if (isDemoMode()) throw Error('Unavailable in demo mode')
+    try {
+      return await backup.previewImport()
+    } catch {
+      throw Error('Source backup unavailable')
+    }
+  })
+  orca.panels.handle('preferences.applyImport', async ({ token }) => {
+    if (isDemoMode() || typeof token !== 'string') throw Error('Import unavailable')
+    try {
+      return await backup.applyImport(token)
+    } catch {
+      throw Error('Import failed')
     }
   })
   orca.panels.handle('preferences.backup', async () => {
@@ -87,7 +120,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('sessions.avatar', ({ key, version, offset }) => isDemoMode() ? null : sessions.avatar(key, version, offset))
   orca.panels.handle('sessions.open', ({ key }) => sessions.open(requireId(key, 'key')))
   const looks = createLooksCache(
-    async () => fetchLooks((await orca.storage.get(REMOTE_ICONS_KEY).catch(() => false)) === true),
+    () => (services.looks ?? fetchLooks)(async () => (await orca.storage.get(REMOTE_ICONS_KEY).catch(() => false)) === true),
     () => orca.panels.post('tree.changed', {})
   )
   orca.panels.handle('tree.load', () => {
@@ -99,8 +132,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     readFontFace(requireId(alias, 'alias'), Number.isInteger(index) && index >= 0 ? index : 0)
   )
   orca.panels.handle('agents.text', async ({ includeMessage }) => {
-    const texts = isDemoMode() ? demoTexts() : await loadTitles(orca)
-    if (includeMessage !== true) {
+    const display = displayWrite
+    const demo = isDemoMode()
+    const texts = demo ? demoTexts() : await (services.texts ?? loadTitles)(orca)
+    // The CLI may have been blocked while the panel changed detail mode.
+    let preview = demo && includeMessage === true
+    if (!demo && includeMessage === true && display === displayWrite) {
+      try {
+        await display
+        const stored = await orca.storage.get(DISPLAY_KEY)
+        preview = display === displayWrite && parseDisplay(stored).detail === 'message'
+      } catch {
+        // With no confirmation of the current mode, return only the title.
+      }
+    }
+    if (!preview) {
       for (const text of Object.values(texts)) {
         delete text.message
         delete text.messageAt
@@ -147,8 +193,13 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('agent.launch', async (launch) => {
     sessions.cancelPendingPick()
-    const surface = launch.surface === 'terminal' || launch.surface === 'chat' ? { surface: launch.surface } : {}
-    await launchAgent({ ...launch, ...surface, workspaceId: requireId(launch.workspaceId, 'workspaceId'), agent: requireAgent(launch.agent) })
+    const { surface, ...options } = launch
+    await (services.launch ?? launchAgent)({
+      ...options,
+      ...(surface === 'terminal' || surface === 'chat' ? { surface } : {}),
+      workspaceId: requireId(launch.workspaceId, 'workspaceId'),
+      agent: requireAgent(launch.agent)
+    })
     return { launched: true as const }
   })
 
@@ -159,6 +210,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { opened: true as const }
   })
 
-  const catalogs = createCatalogs(orca)
+  const catalogs = createCatalogs(orca, Date.now, services.models)
   orca.panels.handle('models.get', ({ agent, refresh }) => catalogs.get(requireAgent(agent), refresh === true))
 }

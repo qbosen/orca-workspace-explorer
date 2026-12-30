@@ -1,13 +1,19 @@
 // The panel <-> worker contract, declared once: both sides read it.
 import type { AgentLaunch, AgentText, FontFace, InstalledAgent, ModelCatalog, ProjectTree, SidebarLooks } from './types'
 
+import type { JsonValue } from 'orca'
 import type { SessionIndex } from './sessions'
 
 declare module 'orca' {
   interface PluginRequests {
     /** Snapshot this plugin's preferences. No filenames or backup contents cross the frame boundary. */
     'preferences.prepare': { output: { restored: number } }
+    'preferences.write': { input: { key: string; value: JsonValue }; output: { ok: true } }
     'preferences.backup': { output: { saved: boolean } }
+    'preferences.previewImport': {
+      output: { token: string; changed: number; replaced: number; favorites: number | null; tabs: boolean }
+    }
+    'preferences.applyImport': { input: { token: string }; output: { backedUp: boolean } }
     'sessions.load': { output: SessionIndex }
     /** One bounded chunk of a versioned local upload from the current roster. */
     'sessions.avatar': { input: { key: string; version: string; offset: number }; output: { data: string; more: boolean } | null }

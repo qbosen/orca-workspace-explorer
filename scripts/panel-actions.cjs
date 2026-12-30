@@ -452,6 +452,7 @@ async function controlsTest(browser) {
   assert.equal(await tree.locator('.selected').getAttribute('data-key'), 'ws:' + docs)
   await invoke('workspace.open', () => page.keyboard.press('Enter'))
   check(['open', docs])
+  assert.equal(await tree.locator('.current').getAttribute('data-key'), 'ws:' + docs)
   await event(docs)
   await button('清空主面板搜索').click()
   assert.equal(await tree.locator('.current').getAttribute('data-key'), 'ws:' + docs)
@@ -553,6 +554,63 @@ async function controlsTest(browser) {
   assert.equal(await project(primary + ':primary').count(), 0)
   assert.equal(await page.locator('.footer.error').count(), 0)
   console.log('Project actions, launch settings, grouping and deletion guards passed')
+  await close()
+}
+
+async function refreshRaces(browser) {
+  const f = fixture()
+  const oldTree = Promise.withResolvers()
+  const oldTheme = Promise.withResolvers()
+  const oldTitle = Promise.withResolvers()
+  const looks = background => ({ light: { background, accent: '#ffffff' }, dark: null })
+  let trees = 0, themes = 0
+  f.projectList = () => ++trees === 2 ? oldTree.promise : { projects: f.inventory.projects }
+  f.sidebar = () => ++themes === 2 ? oldTheme.promise : looks('#223344')
+  f.settings = { 'agents:v1': [{ id: 'retired', name: 'Retired' }], 'display:v1': { detail: 'title' } }
+  f.installed = async () => []
+  f.host = async name => {
+    assert.equal(name, 'agents.list')
+    return oldTitle.promise
+  }
+  const { page, calls, emit, store, close } = await mountPanel(browser, f)
+  await page.clock.install()
+  await page.waitForFunction(() => done['theme.get'] && done['agents.installed'])
+  assert.deepEqual(store['agents:v1'], [])
+  await emit('agent.status.changed', { workspaceListId: docs, title: 'Latest status' })
+  await page.getByText('Latest status').waitFor()
+  oldTitle.resolve({ agents: [{ title: 'Older title' }] })
+  await page.waitForFunction(() => done['agents.text'])
+  assert.equal(await page.getByText('Latest status').count(), 1)
+
+  await page.clock.runFor(400)
+  await page.waitForFunction(() => done['tree.load'] === 1)
+  await emit('tree.changed', {})
+  await page.clock.runFor(400)
+  await page.waitForFunction(() => done['tree.load'] === 2)
+  oldTree.reject(new Error('Outdated failure'))
+  await page.waitForFunction(() => done['tree.load'] === 3)
+  assert.equal(await page.locator('.footer.error').count(), 0)
+
+  await emit('theme', {})
+  await emit('theme', {})
+  await page.waitForFunction(() => done['theme.get'] === 2)
+  oldTheme.resolve(looks('#112233'))
+  await page.waitForFunction(() => done['theme.get'] === 3)
+  assert.equal(store['sidebar:v1'].light.background, '#223344')
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--panel-bg')), '#223344')
+
+  const visible = hidden => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, hidden)
+  await visible(true)
+  const before = calls.length
+  await emit('agent.status.changed', { workspaceListId: docs, title: 'Hidden' })
+  await page.clock.runFor(30500)
+  assert.deepEqual(calls.slice(before).filter(([name]) => ['agents.text', 'tree.load', 'sessions.load'].includes(name)), [])
+  await visible(false)
+  await page.clock.runFor(2700)
+  await page.waitForFunction(() => done['tree.load'] === 4 && done['sessions.load'] === 2)
   await close()
 }
 
@@ -677,6 +735,11 @@ async function favoriteNavigationTest(browser) {
   const shortcut = favorites.locator('.row[data-key="fav:ws:' + linked + '"]')
   const scroll = () => page.locator('.upper-pane').evaluate(el => el.scrollTop)
   const changed = id => emit('workspace.changed', { context: { workspaceId: id } })
+  await page.addStyleTag({ content: ':root { --panel-active: rgb(40, 60, 80); }' })
+  const highlighted = async id => {
+    assert.equal(await projects.locator('.current').getAttribute('data-workspace-id'), id)
+    assert.equal(await shortcut.evaluate(el => getComputedStyle(el).backgroundColor === 'rgb(40, 60, 80)'), id === linked)
+  }
   await button('收藏 Main chat', page.locator('.session-list')).click()
   const chat = row('Main chat', favorites).locator('.session-item')
   const original = await shortcut.elementHandle()
@@ -686,13 +749,21 @@ async function favoriteNavigationTest(browser) {
   await page.locator('.upper-pane').evaluate(el => { el.scrollTop = 12 })
   const offset = await scroll()
   assert.ok(offset > 0)
-  await invoke('workspace.open', () => shortcut.locator('.label').click())
+  await invoke('workspace.open', async () => {
+    const immediate = await shortcut.evaluate(el => {
+      el.querySelector('.label').click()
+      return getComputedStyle(el).backgroundColor
+    })
+    assert.equal(immediate, 'rgb(40, 60, 80)', 'highlight must follow the click before the host responds')
+  })
+  await highlighted(linked)
   await changed(linked)
   assert.equal(await scroll(), offset, 'favorite workspace scrolled to Projects')
   assert.equal(await shortcut.getAttribute('aria-selected'), 'true')
   assert.equal(await shortcut.evaluate(el => el.classList.contains('current')), true)
   assert.ok(await original.evaluate(el => el.isConnected), 'selection rebuilt the favorites list')
   await invoke('sessions.open', () => chat.press('Enter'))
+  await highlighted(primary)
   await changed(primary)
   assert.equal(f.ui.chat, 'm')
   assert.equal(await scroll(), offset, 'favorite conversation scrolled to Projects')
@@ -704,9 +775,13 @@ async function favoriteNavigationTest(browser) {
 
   // Both opens can finish before the panel receives either workspace notification.
   await invoke('workspace.open', () => shortcut.press('Enter'))
+  await highlighted(linked)
   await invoke('sessions.open', () => chat.click())
+  await highlighted(primary)
   await changed(linked)
+  await highlighted(primary)
   await changed(primary)
+  await highlighted(primary)
   assert.equal(await scroll(), offset, 'delayed favorite notifications scrolled to Projects')
   assert.equal(await projects.locator('.selected').count(), 0)
 
@@ -729,12 +804,201 @@ async function favoriteNavigationTest(browser) {
   f.controls.refuse = 'open'
   await invoke('workspace.open', () => shortcut.locator('.label').click())
   await page.locator('.footer.error').waitFor()
-  assert.equal(await projects.locator('.current').getAttribute('data-workspace-id'), primary)
+  await highlighted(primary)
   await changed(linked)
   assert.equal(await projects.locator('.selected').getAttribute('data-key'), 'ws:' + linked)
   assert.ok((await scroll()) > offset, 'external workspace changes should still reveal the project')
+
+  // A rejected second request to the same destination cannot erase the first bookmark.
+  f.controls.refuse = null
+  await changed(primary)
+  await page.locator('.upper-pane').evaluate(el => { el.scrollTop = 12 })
+  await invoke('workspace.open', () => shortcut.press('Enter'))
+  f.controls.refuse = 'open'
+  await invoke('workspace.open', () =>
+    projects.locator('[data-workspace-id="' + linked + '"] .label').evaluate(el => el.click()))
+  await highlighted(linked)
+  await changed(linked)
+  assert.equal(await scroll(), offset)
+
+  // A successful response alone cannot leave a workspace highlighted indefinitely.
+  f.controls.refuse = null
+  await changed(primary)
+  await page.clock.install()
+  await invoke('workspace.open', () => shortcut.locator('.label').click())
+  await highlighted(linked)
+  await page.clock.fastForward(2100)
+  await highlighted(primary)
   await close()
   console.log('Favorite workspace and chat navigation, delayed events, refresh and refusal passed')
+}
+
+async function repeatedWorkspaceOpen(browser) {
+  const f = favoriteFixture(26)
+  const first = Promise.withResolvers()
+  const host = f.host
+  let opens = 0
+  f.host = async (name, args) => {
+    if (name === 'workspace.open' && ++opens === 1) return first.promise
+    return host(name, args)
+  }
+  const { page, emit, calls, close } = await mountPanel(browser, f)
+  const changed = workspaceId => emit('workspace.changed', { context: { workspaceId } })
+  const pick = scope => page.locator(scope + ' .row[data-workspace-id="' + linked + '"] .label').evaluate(el => el.click())
+  const selected = () => page.locator('.row.selected').getAttribute('data-key')
+  const highlighted = () => page.locator('.scroll .current').getAttribute('data-workspace-id')
+  await changed(primary)
+  await page.locator('.upper-pane').evaluate(el => { el.scrollTop = 12 })
+  await pick('.scroll')
+  await pick('.fav-tree')
+  await changed(linked)
+  assert.equal(await selected(), 'fav:ws:' + linked, 'the last click was a Favorite')
+  assert.equal(await page.locator('.upper-pane').evaluate(el => el.scrollTop), 12)
+  assert.equal(calls.filter(([name]) => name === 'workspace.open').length, 1)
+
+  // Host events can arrive before the first request returns. Once confirmed,
+  // a later visit to the same workspace must dispatch a fresh request.
+  await changed(docs)
+  await pick('.scroll')
+  assert.equal(await highlighted(), linked)
+  await page.waitForFunction(() => done['workspace.open'] === 1)
+  first.resolve({ opened: true })
+  await page.waitForFunction(() => done['workspace.open'] === 2)
+  assert.equal(opens, 2)
+  assert.equal(await highlighted(), linked)
+  await changed(linked)
+  assert.equal(await selected(), 'ws:' + linked)
+  await close()
+}
+
+async function navigationRaces(browser) {
+  await repeatedWorkspaceOpen(browser)
+  const f = favoriteFixture(26)
+  f.settings['favorites:v1'].push('ws:' + docs)
+  const { page, invoke, emit, open, row, close } = await mountPanel(browser, f)
+  await page.clock.install()
+  const event = workspaceId => emit('workspace.changed', { context: { workspaceId } })
+  const pick = id => invoke('workspace.open', () =>
+    page.locator('.fav-tree [data-key="fav:ws:' + id + '"] .label').evaluate(el => el.click()))
+  const active = () => page.locator('.scroll .current').getAttribute('data-workspace-id')
+  const y = () => page.locator('.upper-pane').evaluate(el => el.scrollTop)
+  await event(primary)
+  await page.locator('.upper-pane').evaluate(el => { el.scrollTop = 12 })
+  await pick(linked)
+  await pick(docs)
+  await pick(linked)
+  await event(linked)
+  await event(docs)
+  assert.equal(await active(), linked)
+  await event(linked)
+  assert.equal(await page.locator('.fav-tree .selected').getAttribute('data-workspace-id'), linked)
+  assert.equal(await y(), 12)
+
+  await open(row('Private').locator('.session-item'))
+  await pick(docs)
+  await event(home)
+  assert.equal(await active(), docs)
+  await event(docs)
+  assert.equal(await y(), 12)
+
+  await pick(linked)
+  await page.clock.fastForward(1800)
+  await open(row('Main chat').locator('.session-item'))
+  await page.clock.fastForward(400)
+  await event(linked)
+  assert.equal(await active(), primary)
+  await event(primary)
+  await close()
+
+  // A stale row can still be visible while the worker has already swapped indexes.
+  const delayed = fixture()
+  const host = delayed.host
+  const held = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  delayed.host = async (name, args) => {
+    if (name === 'workspace.open') {
+      started.resolve()
+      await held.promise
+    }
+    return host(name, args)
+  }
+  const p = await mountPanel(browser, delayed)
+  await p.row('Linked chat').locator('.session-item').click()
+  await started.promise
+  delayed.snapshot(repo).tabs = []
+  await p.page.evaluate(() => orca.plugin.request('sessions.load'))
+  await p.open(p.row('Main chat').locator('.session-item'))
+  await p.page.locator('.footer.error').waitFor()
+  held.resolve()
+  await p.page.waitForFunction(() => done['sessions.open'] === 2)
+  assert.ok(!delayed.actions.some(([name]) => name === 'tab'))
+  await p.close()
+}
+
+async function floatingDoubleClick(browser) {
+  const f = fixture()
+  f.settings = { 'nativeThreads:v1': true }
+  const floating = frame('global-floating-terminal', [chat('other', 'Other floating'), chat('target', 'Destination')])
+  f.inventory.snapshots.push(floating)
+  const started = Promise.withResolvers()
+  const held = Promise.withResolvers()
+  const fallback = f.cli
+  let clicks = 0
+  f.cli = async args => {
+    if (args[0] !== 'computer') return fallback(args)
+    const app = { bundleId: 'com.stablyai.orca', pid: 123 }
+    const win = { id: 88, isMinimized: false, isOffscreen: false }
+    if (args[1] === 'list-windows') {
+      started.resolve()
+      await held.promise
+      return { app, windows: [win] }
+    }
+    if (args[1] === 'click') {
+      clicks++
+      floating.activeTabId = 'tab-target'
+      for (const tab of floating.tabs) tab.isActive = tab.id === floating.activeTabId
+      return { action: { delivery: 'background' } }
+    }
+    assert.equal(args[1], 'get-app-state')
+    const card = args.includes('--element-index')
+    const treeText = (card ? '' : '9 HTML desktop\n') +
+      '\t1 container\n\t\t2 button Destination, Pi, Floating workspace, Open\n\t\t3 button Move to Done: Destination' +
+      (clicks ? '\n10 button Minimize floating workspace' : '')
+    return { snapshot: { app, window: win, treeText, rootElementIndex: card ? 1 : 9, truncation: { truncated: false } } }
+  }
+  const p = await mountPanel(browser, f)
+  const target = p.row('Destination').locator('.session-item')
+  await target.click()
+  await started.promise
+  await target.click()
+  await p.page.waitForFunction(() => done['sessions.open'] === 1)
+  held.resolve()
+  await p.page.waitForFunction(() => done['sessions.open'] === 2)
+  assert.equal(clicks, 1)
+  assert.equal(p.responses.get('sessions.open').opened, true)
+  await p.close()
+}
+
+async function favoriteGroupDrop(browser) {
+  for (const scope of ['.scroll', '.fav-tree']) {
+    const f = fixture()
+    f.settings = {
+      'display:v1': { group: 'none', sort: 'name' },
+      'favoritesInMain:v1': true,
+      'groups:v1': [{ id: 'demo', name: 'Demo', projects: ['ws:' + docs] }],
+      'favorites:v1': ['group:demo']
+    }
+    const { page, store, close } = await mountPanel(browser, f, 520)
+    const source = page.locator('.scroll .row[data-key="ws:' + primary + '"]')
+    const targetKey = (scope === '.scroll' ? '' : 'fav:') + 'ws:' + docs
+    const target = page.locator(scope + ' .row[data-key="' + targetKey + '"]')
+    await source.dragTo(target, { targetPosition: { x: 30, y: (await target.boundingBox()).height * 0.65 } })
+    await page.waitForFunction(() => done['preferences.backup'])
+    assert.deepEqual(store['groups:v1'][0].projects, ['ws:' + docs, 'ws:' + primary], scope)
+    assert.deepEqual(store['favorites:v1'], ['group:demo'])
+    assert.equal(f.actions.length, 0)
+    await close()
+  }
 }
 
 async function viewOptionsTest(browser) {
@@ -871,7 +1135,9 @@ async function configRecoveryTest(browser) {
       process: { getuid: process.getuid }
     })
     const f = fixture()
-    f.backup = (store) => mod.exports.createBackup(store, async () => base)
+    const source = path.join(base, 'workspace-explorer', 'profile')
+    const target = path.join(base, 'workspace-explorer-dev', 'profile')
+    f.backup = (store) => mod.exports.createBackup(store, async () => source)
     const ids = Array.from({ length: 12 }, (_, i) => 'ws:example' + i)
     f.settings = {
       'favorites:v1': ids,
@@ -896,8 +1162,8 @@ async function configRecoveryTest(browser) {
     await original.page.keyboard.press('Escape')
     await original.invoke('preferences.backup', () => selectConversationTab(original.page, '未读'))
     await original.page.locator('.conversation-search').fill('temporary search')
-    const latest = JSON.parse(await fs.readFile(path.join(base, 'config.json'), 'utf8'))
-    const tabBackup = JSON.parse(await fs.readFile(path.join(base, 'tabs', 'config.json'), 'utf8'))
+    const latest = JSON.parse(await fs.readFile(path.join(source, 'config.json'), 'utf8'))
+    const tabBackup = JSON.parse(await fs.readFile(path.join(source, 'tabs', 'config.json'), 'utf8'))
     assert.equal(latest.values['conversationTabs:v1'], undefined)
     assert.equal(tabBackup.values['conversationTabs:v1'].active, 'unread')
     assert.equal(tabBackup.values['conversationTabs:v1'].entries.at(-2).kind, 'break')
@@ -921,6 +1187,37 @@ async function configRecoveryTest(browser) {
     assert.deepEqual(f.actions, [])
     await fresh.close()
     console.log('Local backup and empty-profile recovery passed (12 nested shortcuts)')
+    f.backup = (store) => mod.exports.createBackup(store, async () => target)
+    f.settings = { 'favorites:v1': ['ws:mine'] }
+    const receiver = await mountPanel(browser, f, 260)
+    const preview = async () => {
+      await receiver.button('显示设置').click()
+      await receiver.invoke('preferences.previewImport', () => receiver.button('从社区版导入设置').click())
+      const dialog = receiver.page.getByRole('alertdialog')
+      await dialog.waitFor()
+      assert.match(await dialog.textContent(), /收藏将替换为 12 条/)
+      assert.equal(await receiver.page.evaluate(() => document.activeElement.textContent), '取消')
+    }
+    await preview()
+    await receiver.button('取消').click()
+    assert.deepEqual(receiver.store['favorites:v1'], ['ws:mine'])
+    await preview()
+    await receiver.invoke('preferences.applyImport', () => receiver.button('确认导入').click())
+    await receiver.page.locator('.favorites-header').waitFor()
+    assert.equal(await receiver.page.locator('.bookmark-block.nested').count(), 12)
+    assert.deepEqual(receiver.store['conversationTabs:v1'], tabBackup.values['conversationTabs:v1'])
+    assert.equal(receiver.store['nativeThreads:v1'], undefined)
+    assert.equal(receiver.store['remoteIcons:v1'], undefined)
+    await receiver.close()
+    f.locale = 'en-US'
+    f.settings = {}
+    const english = await mountPanel(browser, f, 340)
+    await english.button('Display options').click()
+    await english.invoke('preferences.previewImport', () => english.button('Import community settings').click())
+    await english.page.getByText('Settings are up to date.', { exact: true }).waitFor()
+    assert.equal(await english.page.getByRole('alertdialog').count(), 0)
+    await english.close()
+    console.log('Manual cross-edition import, cancel and visible settings refresh passed')
   } finally {
     await fs.rm(base, { recursive: true, force: true })
   }
@@ -1375,7 +1672,34 @@ async function botOwnershipTest(browser) {
   console.log('Excluded workspace links, disputed Bot claims and favorite recovery passed')
 }
 
+async function refreshDuringLoad(browser) {
+  const f = fixture()
+  const first = Promise.withResolvers()
+  const empty = { partial: false, bots: [], groups: [], threads: [], workspaces: {}, warnings: [] }
+  const threads = [{ key: 't', kind: 'chat', label: 'Chat', threadKey: 't', unread: true }]
+  let loads = 0
+  f.loadSessions = () => ++loads === 1 ? first.promise : { ...empty, threads }
+  const { page, button, emit, close } = await mountPanel(browser, f, 300)
+  await page.clock.install()
+  await button('对话设置').click()
+  await button('编辑页签 未读').click()
+  for (let i = 0; i < 2; i++) {
+    await emit('agent.status.changed', { workspaceListId: linked, state: 'done', paneKey: 'fixture' })
+    await page.clock.runFor(2600)
+  }
+  assert.equal(loads, 1, 'avoid concurrent inventory requests')
+  first.resolve(empty)
+  await page.waitForFunction(() => done['sessions.load'])
+  await page.clock.runFor(2600)
+  assert.equal(loads, 2, 'coalesce missed notifications into one follow-up load')
+  await page.waitForFunction(() => done['sessions.load'] === 2)
+  assert.equal(await page.locator('.tab-preview .tab-note').textContent(), '当前匹配 1 条对话')
+  assert.equal(await page.locator('.chats-header .section-count').textContent(), '1')
+  await close()
+}
+
 async function previewRefreshTest(browser) {
+  await refreshDuringLoad(browser)
   let resolve
   let next = new Promise(r => { resolve = r })
   const f = fixture()
@@ -1735,7 +2059,15 @@ async function hoverStabilityTest(browser) {
 }
 
 withBrowser(async (browser) => {
-  if (process.argv[2] === '--favorites') return favoriteNavigationTest(browser)
+  if (process.argv[2] === '--favorites') {
+    await favoriteNavigationTest(browser)
+    await navigationRaces(browser)
+    return favoriteGroupDrop(browser)
+  }
+  if (process.argv[2] === '--refresh') {
+    await refreshRaces(browser)
+    return floatingDoubleClick(browser)
+  }
   if (process.argv[2] === '--scale') return favoriteScaleTest(browser)
   assert.equal(process.argv[2], undefined, 'Unknown panel action suite')
   await tabKeyboardTest(browser)
@@ -1748,9 +2080,13 @@ withBrowser(async (browser) => {
   await hoverStabilityTest(browser)
   await foldingTest(browser)
   await favoriteNavigationTest(browser)
+  await navigationRaces(browser)
+  await favoriteGroupDrop(browser)
   await avatarTests(browser)
   await configRecoveryTest(browser)
   await viewOptionsTest(browser)
+  await refreshRaces(browser)
+  await floatingDoubleClick(browser)
   await refreshTests(browser)
   await controlsTest(browser)
   await refusalTests(browser)

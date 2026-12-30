@@ -30,11 +30,16 @@ export function iconUrl(raw: string, base?: URL): URL | null {
   return null
 }
 
-export async function downloadIcon(raw: string, request: typeof fetch = fetch): Promise<string | null> {
+export async function downloadIcon(
+  raw: string,
+  request: typeof fetch = fetch,
+  allowed?: () => Promise<boolean>
+): Promise<string | null> {
   const signal = AbortSignal.timeout(5000)
   let url = iconUrl(raw)
   try {
     for (let hop = 0; url && hop <= 2; hop++) {
+      if (allowed && !(await allowed())) return null
       const response = await request(url.href, { signal, redirect: 'manual', credentials: 'omit' })
       const body = response.body
       if ([301, 302, 303, 307, 308].includes(response.status)) {

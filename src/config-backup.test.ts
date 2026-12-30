@@ -4,7 +4,7 @@ import type { JsonValue } from 'orca'
 import { lstat, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createBackup } from './config-backup'
+import { createBackup, profileDirectory } from './config-backup'
 import { defaultTabs } from './panel/conversation-tabs'
 import { createLocalConfig } from './panel/local-config'
 
@@ -15,6 +15,7 @@ function storage(values: Values) {
     set: async (key: string, value: JsonValue) => {
       values[key] = value
     },
+    delete: async (key: string) => { delete values[key] },
     keys: async () => Object.keys(values)
   }
 }
@@ -26,6 +27,19 @@ async function isolated(run: (dir: string) => Promise<void>) {
     await rm(dir, { recursive: true, force: true })
   }
 }
+test('the local edition never restores or overwrites the community profile', async () =>
+  isolated(async home => {
+    const local = await profileDirectory(home, home)
+    const profileId = createHash('sha256').update(home).digest('hex').slice(0, 16)
+    const community = join(home, '.config', 'workspace-explorer', profileId)
+    await archive(community, { 'favorites:v1': ['ws:market'] }).save()
+    const settings: Values = {}
+    await archive(local, settings).prepare()
+    assert.deepEqual(settings, {})
+    await archive(local, { 'favorites:v1': ['ws:local'] }).save()
+    assert.deepEqual(JSON.parse(await read(community)).values['favorites:v1'], ['ws:market'])
+  }))
+
 const favorites = Array.from({ length: 12 }, (_, i) => 'ws:workspace-' + i)
 const layout = [
   { id: 'favdir:a', name: 'Group', parent: '', folded: false },
@@ -53,6 +67,78 @@ const initial = (): Values => ({
 const archive = (dir: string, values: Values) => createBackup(storage(values), async () => dir)
 const versions = async (dir: string) => (await readdir(dir)).filter((name) => name.startsWith('snapshot-')).sort()
 const read = (dir: string) => readFile(join(dir, 'config.json'), 'utf8')
+
+test('manual import previews differences, preserves private choices and rejects stale confirmation', async () =>
+  isolated(async home => {
+    const dir = join(home, 'workspace-explorer-dev', 'profile')
+    const peer = join(home, 'workspace-explorer', 'profile')
+    const source = initial()
+    source['display:v1'] = { detail: 'message', density: 'spacious' }
+    const live: Values = { 'favorites:v1': ['ws:old'], 'nativeThreads:v1': true, 'last:pi': { model: 'own' } }
+    const backup = archive(dir, live)
+    await backup.prepare()
+    await assert.rejects(() => backup.previewImport())
+    await archive(peer, source).save()
+    const first = await backup.previewImport()
+    assert.equal(first.favorites, 12)
+    assert.equal(first.tabs, true)
+    assert.deepEqual(live['favorites:v1'], ['ws:old'])
+    await backup.write('favorites:v1', ['ws:mine'])
+    await assert.rejects(() => backup.applyImport(first.token))
+    const second = await backup.previewImport()
+    await archive(peer, { ...source, 'favorites:v1': [] }).save()
+    await assert.rejects(() => backup.applyImport(second.token))
+    assert.deepEqual(live['favorites:v1'], ['ws:mine'])
+    const before = await read(peer)
+    const preview = await backup.previewImport()
+    assert.equal(preview.favorites, 0)
+    assert.equal((await backup.applyImport(preview.token)).backedUp, true)
+    assert.deepEqual(live['favorites:v1'], [])
+    assert.deepEqual(live['conversationTabs:v1'], source['conversationTabs:v1'])
+    assert.deepEqual(live['display:v1'], { detail: 'branch', density: 'spacious' })
+    assert.equal(live['nativeThreads:v1'], true)
+    assert.equal(live['remoteIcons:v1'], undefined)
+    assert.deepEqual(live['last:pi'], { model: 'own' })
+    assert.equal((await backup.previewImport()).changed, 0)
+    assert.equal(await read(peer), before)
+    await writeFile(join(peer, 'config.json'), 'damaged')
+    await assert.rejects(() => backup.previewImport())
+  }))
+
+test('import ignores other profiles and refuses a linked source or a damaged tabs file', async () =>
+  isolated(async home => {
+    const dir = join(home, 'workspace-explorer-dev', 'profile')
+    const peerRoot = join(home, 'workspace-explorer')
+    const peer = join(peerRoot, 'profile')
+    const backup = archive(dir, {})
+    await archive(join(peerRoot, 'other'), initial()).save()
+    await assert.rejects(() => backup.previewImport())
+    await assert.rejects(() => lstat(peer))
+    if (process.platform !== 'win32') {
+      await symlink(join(peerRoot, 'other'), peer)
+      await assert.rejects(() => backup.previewImport())
+      await rm(peer)
+    }
+    await archive(peer, initial()).save()
+    await writeFile(join(peer, 'tabs', 'config.json'), 'damaged')
+    await assert.rejects(() => backup.previewImport())
+  }))
+
+test('a failed import restores earlier writes and removes newly created keys', async () =>
+  isolated(async home => {
+    const dir = join(home, 'workspace-explorer-dev', 'profile')
+    const peer = join(home, 'workspace-explorer', 'profile')
+    await archive(peer, initial()).save()
+    const live: Values = { 'favorites:v1': ['ws:old'] }
+    const original = storage(live)
+    const backup = createBackup({ ...original, set: async (key, value) => {
+      if (key === 'conversationTabs:v1') throw Error('quota')
+      await original.set(key, value)
+    } }, async () => dir)
+    const { token } = await backup.previewImport()
+    await assert.rejects(() => backup.applyImport(token))
+    assert.deepEqual(live, { 'favorites:v1': ['ws:old'] })
+  }))
 
 test('a fresh profile creates no empty file and initializes from only relevant settings', async () =>
   isolated(async (dir) => {
@@ -240,6 +326,61 @@ test('a corrupt only copy and symlinks are preserved without following them', as
     const link = join(dir, 'link')
     await symlink(dir, link)
     await assert.rejects(() => archive(link, initial()).prepare())
+  }))
+
+test('a panel clear submitted during recovery wins in storage and the next snapshot', async () =>
+  isolated(async (dir) => {
+    await archive(dir, { 'favorites:v1': favorites }).save()
+    const live: Values = {}
+    const store = storage(live)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let started!: () => void
+    const reading = new Promise<void>(resolve => { started = resolve })
+    const backup = createBackup({
+      ...store,
+      get: async key => {
+        const value = await store.get(key)
+        if (key === 'favorites:v1' && value === null) {
+          started()
+          await gate
+        }
+        return value
+      }
+    }, async () => dir)
+    const restore = backup.prepare()
+    await reading
+    const clear = backup.write('favorites:v1', [])
+    release()
+    await Promise.all([restore, clear])
+    await backup.save()
+    assert.deepEqual(live['favorites:v1'], [])
+    assert.deepEqual(JSON.parse(await read(dir)).values['favorites:v1'], [])
+    await assert.rejects(() => backup.write('nativeThreads:v1', true))
+    await assert.rejects(() => backup.write('favorites:v1', [1]))
+  }))
+
+test('a save signal from a panel that wrote directly invalidates an outstanding missing-key read', async () =>
+  isolated(async dir => {
+    await archive(dir, { 'favorites:v1': favorites }).save()
+    const live: Values = {}
+    const store = storage(live)
+    let saved: Promise<unknown> | undefined
+    const backup = createBackup({
+      ...store,
+      get: async key => {
+        const value = await store.get(key)
+        if (key === 'favorites:v1' && value === null) {
+          await store.set(key, [])
+          saved = backup.save()
+        }
+        return value
+      }
+    }, async () => dir)
+    assert.equal((await backup.prepare()).restored, 0)
+    await saved
+    assert.deepEqual(live['favorites:v1'], [])
+    assert.deepEqual(JSON.parse(await read(dir)).values['favorites:v1'], [])
   }))
 
 test('backups serialize rapid changes and bound history without rotating on redundant writes', async () =>

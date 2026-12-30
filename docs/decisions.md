@@ -12,7 +12,7 @@
 ## Rejected
 
 - Hook or settings hack to choose model and effort: unnecessary, `orca agent launch` takes them.
-- Remote favicons (Google): no network inside a plugin.
+- The original panel rejected remote favicons. The panel still cannot fetch them. The current worker can download selected icons after [explicit opt-in](../SECURITY.md).
 - Fast toggle: no CLI flag.
 - Calling Orca's `project.setHidden` for hiding projects (2026-12-04): rejected in favour of plugin-local `hidden:v1` storage (`src/panel/hidden.ts`) so the manifest needs no extra permission and Orca's own sidebar is untouched.
 - User-made project groups (2026-12-09):

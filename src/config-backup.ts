@@ -1,7 +1,7 @@
 // Worker only. All paths are derived from the local Orca profile, never from the panel.
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { lstat, mkdir, open, readdir, realpath, rename, rm } from 'node:fs/promises'
 import type { JsonValue, StorageApi } from 'orca'
 import { pluginBytes } from './plugin-files'
@@ -26,7 +26,7 @@ import { GROUPS_STORAGE_KEY } from './panel/groups'
 import { validTabs } from './panel/conversation-tabs'
 import { parseDisplay } from './panel/display'
 
-type Store = Pick<StorageApi, 'get' | 'set' | 'keys'>
+type Store = Pick<StorageApi, 'get' | 'set' | 'keys' | 'delete'>
 type Values = Record<string, JsonValue>
 const MAX_BYTES = 5 * 1024 * 1024
 const HISTORY = 20
@@ -105,19 +105,22 @@ function valid(key: string, v: JsonValue) {
   }
 }
 
-export async function profileDirectory() {
-  const profile = process.env.ORCA_USER_DATA_PATH
+export async function profileDirectory(homePath = homedir(), profile = process.env.ORCA_USER_DATA_PATH) {
   if (!profile) throw Error('Profile unavailable')
-  const home = await realpath(homedir())
+  const home = await realpath(homePath)
   const config = join(home, '.config')
   await mkdir(config, { recursive: true, mode: 0o700 })
-  const root = join(await realpath(config), 'workspace-explorer')
+  const root = join(await realpath(config), 'workspace-explorer-dev')
   await ensurePrivate(root)
   return join(root, digest(await realpath(profile)).slice(0, 16))
 }
 
 async function ensurePrivate(dir: string) {
   await mkdir(dir, { recursive: true, mode: 0o700 })
+  await checkPrivate(dir)
+}
+
+async function checkPrivate(dir: string) {
   const st = await lstat(dir)
   if (
     !st.isDirectory() ||
@@ -223,6 +226,31 @@ async function writeSnapshot({ dir, history, primary, prior }: Snapshot, values:
   return true
 }
 
+// Only an explicit preview or confirmation reads the peer's current snapshots.
+// Never create a peer directory or silently fall back to a historical snapshot.
+async function readPeer(local: string): Promise<Values> {
+  const root = join(dirname(dirname(local)), 'workspace-explorer')
+  const dir = join(root, basename(local))
+  await checkPrivate(root)
+  await checkPrivate(dir)
+  const files = await readdir(dir)
+  const values: Values = {}
+  if (files.includes('config.json')) {
+    const main = await readVersion(dir, 'config.json')
+    if (!main) throw Error('Invalid source snapshot')
+    Object.assign(values, main)
+  }
+  if (files.includes('tabs')) {
+    const tabs = join(dir, 'tabs')
+    await checkPrivate(tabs)
+    const saved = await readVersion(tabs, 'config.json')
+    if (!saved?.[TABS_KEY] || Object.keys(saved).length !== 1) throw Error('Invalid source tabs')
+    values[TABS_KEY] = saved[TABS_KEY]
+  }
+  if (!Object.keys(values).length) throw Error('No source snapshot')
+  return values
+}
+
 // A single writer handles all panels. Recover absent keys on startup, never overlay
 // a saved empty list or turn an unreadable store into a new empty snapshot.
 export function createBackup(store: Store, directory: () => Promise<string> = profileDirectory) {
@@ -262,8 +290,11 @@ export function createBackup(store: Store, directory: () => Promise<string> = pr
     for (const [key, value] of Object.entries(prior)) {
       if (Object.hasOwn(values, key)) continue
       if (!recover) throw Error('Missing preference')
-      // Recheck just before writing in case a different panel saved a choice.
-      const current = await store.get(key)
+      // Older frames write directly, then enqueue a backup. A signal received
+      // during the read invalidates its missing-key result.
+      const beforeRead = tail
+      let current = await store.get(key)
+      if (current === null && beforeRead !== tail) current = await store.get(key)
       if (current === null) {
         await store.set(key, value)
         restored++
@@ -276,7 +307,61 @@ export function createBackup(store: Store, directory: () => Promise<string> = pr
     const mainSaved = await writeSnapshot(main, values)
     return { restored, saved: mainSaved || !!tabSaved }
   }
+
+  async function importPlan() {
+    const source = await readPeer(await directory())
+    const previous: Values = {}
+    const changes: Values = {}
+    for (const key of preferenceKeys) {
+      if (!Object.hasOwn(source, key) || key === LEGACY_FLOATING_KEY) continue
+      if (key === LAYOUT_KEY && !Object.hasOwn(source, FAVORITES_KEY)) continue
+      const old = await store.get(key)
+      if (old !== null && !valid(key, old)) throw Error('Invalid destination')
+      let value = source[key]
+      // Message previews are a privacy choice, even though they live inside display settings.
+      if (key === DISPLAY_KEY && isObject(value)) value = { ...value, detail: parseDisplay(old).detail }
+      if (JSON.stringify(value) === JSON.stringify(old)) continue
+      changes[key] = value
+      if (old !== null) previous[key] = old
+    }
+    const favorites = changes[FAVORITES_KEY]
+    const summary = {
+      token: digest(JSON.stringify({ changes, previous })),
+      changed: Object.keys(changes).length,
+      replaced: Object.keys(previous).length,
+      favorites: Array.isArray(favorites) ? favorites.length : null,
+      tabs: Object.hasOwn(changes, TABS_KEY)
+    }
+    return { summary, changes, previous }
+  }
+
   return {
+    previewImport: () => queue(async () => (await importPlan()).summary),
+    applyImport: (token: string) => queue(async () => {
+      const { summary, changes, previous } = await importPlan()
+      if (!summary.changed || token !== summary.token) throw Error('Preview expired')
+      await sync(false)
+      const written: string[] = []
+      try {
+        for (const [key, value] of Object.entries(changes)) {
+          await store.set(key, value)
+          written.push(key)
+        }
+      } catch (error) {
+        for (const key of written.reverse()) {
+          if (Object.hasOwn(previous, key)) await store.set(key, previous[key])
+          else await store.delete(key)
+        }
+        throw error
+      }
+      // The store is authoritative. A failed backup must not undo a completed import.
+      return { backedUp: await sync(false).then(() => true, () => false) }
+    }),
+    // All panels share this worker. Orca storage has no atomic "set if missing".
+    write: (key: string, value: JsonValue) => queue(async () => {
+      if (typeof key !== 'string' || value === undefined || !valid(key, value)) throw Error('Invalid preference')
+      await store.set(key, value)
+    }),
     prepare: () => queue(() => sync(true)),
     save: () => queue(() => sync(false))
   }

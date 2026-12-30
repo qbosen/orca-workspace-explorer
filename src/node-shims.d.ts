@@ -10,7 +10,6 @@ declare module 'node:fs' {
 }
 declare module 'node:fs/promises' {
   export function readFile(path: string, encoding: 'utf8'): Promise<string>
-  export function readFile(path: string): Promise<{ length: number; toString(encoding: 'base64'): string }>
   export function realpath(path: string): Promise<string>
   export function mkdir(path: string, options?: { mode?: number; recursive?: boolean }): Promise<void>
   export function rename(from: string, to: string): Promise<void>
@@ -46,11 +45,6 @@ declare module 'node:child_process' {
     on(event: 'error', listener: (error: Error) => void): void
     on(event: 'close', listener: (code: number | null) => void): void
   }
-  export function spawn(
-    command: string,
-    args: readonly string[],
-    options?: { cwd?: string; env?: Record<string, string | undefined>; stdio?: 'pipe' }
-  ): ChildProcess
   export function execFile(
     file: string,
     args: readonly string[],

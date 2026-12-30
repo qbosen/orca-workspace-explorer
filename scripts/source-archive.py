@@ -63,8 +63,8 @@ def inputs():
             check(relative in files or any(p.startswith(relative + "/") for p in paths),
                   f"Unpackaged link in {path}: {link}")
     manifest = json.loads(files["orca-plugin.json"])
-    check(manifest["license"] == "MIT" and manifest["id"] == "workspace-explorer", "Unexpected license or id")
-    check(manifest["name"] == "Workspace Explorer", "Unexpected plugin name")
+    check(manifest["license"] == "MIT" and manifest["id"] == "workspace-explorer-dev", "Unexpected license or id")
+    check(manifest["name"] == "Workspace Explorer (Dev)", "Unexpected plugin name")
     panel = manifest["contributes"]["panels"][0]
     check(panel["id"] == manifest["id"] and panel["title"] == manifest["name"], "Panel identity mismatch")
     version = manifest["version"]
@@ -80,7 +80,7 @@ def main():
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
     files, version = inputs()
-    prefix = f"orca-workspace-explorer-{version}"
+    prefix = f"orca-workspace-explorer-dev-{version}"
     args.out.mkdir(parents=True, exist_ok=True)
     archive = args.out / (prefix + ".zip")
     with ZipFile(archive, "w") as output:

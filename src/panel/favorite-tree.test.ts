@@ -85,5 +85,7 @@ test('drop zones and folded destinations', () => {
   assert.equal(dropPlacement(true, 0.95), 'after')
   assert.equal(dropPlacement(false, 0.4), 'before')
   const folded = make().map((n) => (n.name ? { ...n, folded: true } : n))
-  assert.ok(moveFavorite(folded, 'ws:p', 'favdir:b', 'inside').every((n) => !n.folded))
+  const moved = moveFavorite(folded, 'ws:p', 'favdir:b', 'inside')
+  assert.deepEqual(ids(moved, 'favdir:b'), ['ws:p'])
+  assert.ok(moved.every((n) => !n.folded))
 })

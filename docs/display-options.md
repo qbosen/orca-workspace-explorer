@@ -1,5 +1,7 @@
 # Display options
 
+**Import community settings** previews a one-time transfer from the other edition’s local backup in this profile. Cancel is focused by default. Check the replacement count and favorites before applying. See [manual import](../SECURITY.md#data-flow) for the access boundary.
+
 The gear window's settings and what each does. Rows and the checks for a changed tree are in `tree.md`. Moved here from `menu.md` on 2026-11-19; facts keep their dates. Nothing here is checked on the live panel unless it says so.
 
 ## Adding a setting
@@ -26,7 +28,7 @@ The branch button temporarily collapses open worktrees and sessions above, prese
 
 Use the settings button beside the lower search field. Each tab has a stable ID, an optional custom name, sources, statuses and visibility. An empty selection means all. A conversation must match a selected source and a selected status. An unread running conversation appears once. Opening counts in the main pane temporarily replaces these tabs with a scope. Clearing the scope returns to the selected tab.
 
-**Insert row break** appends a movable separator. Drag a separator or a tab in settings, or focus its handle and use Alt + Up / Down. Tabs can also move directly across visible rows. While dragging, empty rows accept drops. Each row has its own overflow menu, keeping its selected tab visible. At least one tab must remain visible.
+**Insert row break** appends a movable separator. Drag a separator or a tab in settings, or focus its handle and use Alt + Up / Down. Tabs can also move directly across visible rows. While dragging, empty rows accept drops. Each row has its own overflow menu, keeping its selected tab visible. Hiding or removing the selected tab selects the first remaining visible tab. The final visible tab cannot be hidden or removed. These edits preserve empty rows and the order of hidden tabs.
 
 The plugin stores the ordered entries and active ID together under `conversationTabs:v1`. Since 0.5.16 the worker writes that key to a separate `tabs/config.json` to keep shared settings readable by the original 0.5.15 build. The editor updates its count on inventory refresh, ignores temporary search text and distinguishes unknown counts from an empty result. Old `showFloating:v1 = false` hides the initial Floating tab only. Floating remains a source in All, and favorites remain available. The lower search is temporary and independent of the main filter. Native navigation consent stays in `nativeThreads:v1` outside backups.
 

@@ -14,7 +14,7 @@ function withCatalog(fixture) {
   return {
     ...fixture,
     async host(method, params) {
-      if (method === 'project.list') return { projects: data.projects || [] }
+      if (method === 'project.list') return fixture.projectList ? fixture.projectList() : { projects: data.projects || [] }
       if (method === 'workspace.list') return { workspaces: data.workspaces || [] }
       return fixture.host(method, params)
     },
@@ -84,7 +84,8 @@ async function mountPanel(browser, input, width = 360) {
     './config-backup': {
       createBackup:
         fixture.backup ??
-        (() => ({
+        ((storage) => ({
+          write: (key, value) => storage.set(key, value),
           prepare: async () => ({ restored: 0 }),
           save: async () => ({ saved: true })
         }))
@@ -98,9 +99,9 @@ async function mountPanel(browser, input, width = 360) {
       setWorkspaceUnread: (id, unread) => fixture.effect('unread', id, unread),
       deleteWorkspace: (id, force) => fixture.effect('delete', id, force)
     },
-    './agents': { fetchInstalledAgents: async () => [{ id: 'pi', name: 'Pi' }] },
+    './agents': { fetchInstalledAgents: fixture.installed ?? (async () => [{ id: 'pi', name: 'Pi' }]) },
     './appearance': { createLooksCache: () => () => fixture.looks ?? new Map() },
-    './apptheme': { readSidebarLooks: () => ({ dark: null, light: null }) },
+    './apptheme': { readSidebarLooks: fixture.sidebar ?? (() => ({ dark: null, light: null })) },
     './demo': { demoConfig: () => null, isDemoMode: () => false },
     './newworktree': { openNewWorktreeDialog: () => fixture.effect('dialog') },
     './launch': { launchAgent: (args) => fixture.effect('launch', structuredClone(args)) },

@@ -89,9 +89,17 @@ export function matchesTab(tab: ConversationTab, { source, item, alsoProject }: 
 
 export const visibleTab = (e: TabEntry): e is ConversationTab => e.kind === 'tab' && !e.hidden
 
-export function selectedTab({ entries, active }: TabLayout): ConversationTab {
-  const visible = entries.filter(visibleTab)
-  return visible.find(e => e.id === active) ?? visible[0]
+// Keep the original order (including breaks and hidden tabs) when choosing
+// a replacement. An edit with no visible tab must never reach storage.
+export function resolveTabs(layout: TabLayout) {
+  const visible = layout.entries.filter(visibleTab)
+  if (!visible.length) return null
+  const active = visible.find(tab => tab.id === layout.active) ?? visible[0]
+  return {
+    layout: active.id === layout.active ? layout : { ...layout, active: active.id },
+    active,
+    onlyVisible: visible.length === 1 ? active : null
+  }
 }
 
 // Preserve empty rows in the editor so a trailing break is a drop target even after a restart.

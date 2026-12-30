@@ -6,8 +6,8 @@ import { TABS_KEY } from './local-config'
 import { savePreference } from './save-preference'
 import { setTip } from './tooltip'
 import {
-  defaultTabs, describeTab, moveEntry, originName, origins, selectedTab, statuses, statusNames,
-  tabName, tabPreview, tabRows, visibleTab, type ConversationTab, type TabEntry, type TabLayout
+  defaultTabs, describeTab, moveEntry, originName, origins, resolveTabs, statuses, statusNames,
+  tabName, tabPreview, tabRows, type ConversationTab, type TabEntry, type TabLayout
 } from './conversation-tabs'
 
 export type NativeNavigation = { enabled: () => boolean; toggle: (enabled: boolean) => void }
@@ -49,7 +49,7 @@ const nativeNote = 'Orca 的插件接口暂时无法直接打开浮动面板。�
 export class SessionTabs {
   readonly bar = element('div', 'session-nav')
   readonly settings = button('tool', '', () => this.manage(), 'settings')
-  private layout = defaultTabs()
+  private selection = resolveTabs(defaultTabs())!
   private lastLayout?: TabLayout
   private locale = ''
   private saving = Promise.resolve()
@@ -68,17 +68,18 @@ export class SessionTabs {
   }
 
   restore(layout: TabLayout) {
-    this.layout = layout
+    this.selection = resolveTabs(layout) ?? this.selection
     this.settings.disabled = false
   }
 
-  get active() { return selectedTab(this.layout) }
+  private get layout() { return this.selection.layout }
+  get active() { return this.selection.active }
 
   private update(entries: TabEntry[], active = this.layout.active) {
-    const layout = { entries, active }
-    layout.active = selectedTab(layout).id
-    this.layout = layout
-    this.saving = this.saving.then(() => savePreference(TABS_KEY, layout)).catch(this.error)
+    const next = resolveTabs({ entries, active })
+    if (!next) return
+    this.selection = next
+    this.saving = this.saving.then(() => savePreference(TABS_KEY, next.layout)).catch(this.error)
     this.change()
   }
 
@@ -234,7 +235,6 @@ export class SessionTabs {
       const controls = element('div', 'tab-buttons')
       controls.append(add, line)
       const list = element('div', 'tab-entries')
-      const single = entries.filter(visibleTab).length === 1
       entries.forEach((entry, i) => {
         const row = element('div', 'tab-config')
         row.dataset.entry = entry.id
@@ -268,7 +268,7 @@ export class SessionTabs {
             this.update(entries.map(e => e === entry ? { ...entry, hidden: !entry.hidden } : e))
             show(i, '.tab-visibility')
           }, entry.hidden ? 'eye-off' : 'eye')
-          eye.disabled = single && !entry.hidden
+          eye.disabled = entry === this.selection.onlyVisible
           row.classList.toggle('tab-hidden', entry.hidden)
           row.append(change, eye)
         }
@@ -332,7 +332,7 @@ export class SessionTabs {
       choices(t('对话状态（可多选）'), statuses, s => t(statusNames[s]), draft.statuses, v => { draft.statuses = v })
       preview()
       const actions = element('div', 'tab-buttons tab-actions')
-      if (original && (original.hidden || entries.filter(visibleTab).length > 1)) {
+      if (original && original !== this.selection.onlyVisible) {
         actions.append(button('tab-action remove-tab', t('移除页签'), () => {
           this.update(entries.filter(e => e !== original))
           show(entries.indexOf(original))

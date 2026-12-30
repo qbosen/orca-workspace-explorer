@@ -1,4 +1,4 @@
-// Pure helpers for the "Manual" sort mode: parsing, pruning and reordering saved project keys.
+// Pure helpers for the "Manual" sort mode: parsing and reordering saved project keys.
 import type { GroupMode } from './display'
 
 export type ManualOrder = {
@@ -7,8 +7,6 @@ export type ManualOrder = {
   /** Saved project order shared by `Group by: None` and `Group by: Status`. */
   flat: string[]
 }
-
-export const EMPTY_MANUAL_ORDER: ManualOrder = { folder: [], flat: [] }
 
 export function manualOrderBucket(group: GroupMode): keyof ManualOrder {
   switch (group) {
@@ -44,14 +42,6 @@ export function parseManualOrder(stored: unknown): ManualOrder {
     folder: parseKeys(saved.folder),
     flat: parseKeys(saved.flat)
   }
-}
-
-/** Drops project keys that are no longer in the tree; returns `null` when nothing changed. */
-export function pruneManualOrder(order: ManualOrder, presentProjectKeys: ReadonlySet<string>): ManualOrder | null {
-  const folder = order.folder.filter((key) => presentProjectKeys.has(key))
-  const flat = order.flat.filter((key) => presentProjectKeys.has(key))
-  if (folder.length === order.folder.length && flat.length === order.flat.length) return null
-  return { folder, flat }
 }
 
 /**

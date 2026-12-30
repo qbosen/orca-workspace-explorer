@@ -294,13 +294,17 @@ async function main() {
             on() {},
             request: async (name, args) => {
               calls.push([name, args])
+              if (name === 'preferences.write') {
+                store[args.key] = args.value
+                return { ok: true }
+              }
               if (name === 'sessions.open') return window.openFixture(args.key, store['nativeThreads:v1'] === true)
               if (name === 'agent.launch') throw new Error('SYNTHETIC-PRIVATE-PROMPT')
               return {
                 'sessions.load': index,
                 'tree.load': tree,
                 'theme.get': { dark: null, light: null },
-                'agents.installed': [],
+                'agents.installed': null,
                 'agents.text': {}
               }[name]
             }
@@ -779,7 +783,9 @@ async function main() {
     await page.keyboard.press('Enter')
     assert.equal(await page.locator('.fav-tree .session-branch').count(), 0)
     await btn('显示设置').click()
-    assert.equal(await page.getByRole('button', { name: /导入/ }).count(), 0)
+    assert.equal(await page.getByRole('button', { name: /导入/ }).count(), 1)
+    assert.ok(await btn('从社区版导入设置').isVisible())
+    assert.equal(await page.evaluate(() => calls.some(c => c[0] === 'preferences.previewImport')), false)
     const icons = page.getByRole('switch', { name: '加载外部项目图标' })
     assert.equal(await icons.getAttribute('aria-checked'), 'false')
     await icons.click()
@@ -816,7 +822,7 @@ async function main() {
               ({
                 'sessions.load': index,
                 'tree.load': tree,
-                'agents.installed': [],
+                'agents.installed': null,
                 'agents.text': {},
                 'theme.get': { dark: null, light: null }
               }[k])

@@ -75,6 +75,7 @@ export class FavoritePanel {
     private saveMembers: (members: string[]) => void,
     private mainAction: HTMLButtonElement,
     private settings: HTMLButtonElement,
+    private projectGroupDrop: (event: DragEvent, drop: boolean) => boolean,
     toggleSection: () => void
   ) {
     this.element.className = 'upper-pane'
@@ -439,6 +440,10 @@ export class FavoritePanel {
     if (!this.dragId) return
     const box = (this.inline ? this.element : this.list).getBoundingClientRect()
     if (!drop) this.autoScroll(event.clientY < box.top + 18 ? -5 : event.clientY > box.bottom - 18 ? 5 : 0)
+    if (this.external && this.projectGroupDrop(event, drop)) {
+      this.clearMarker()
+      return
+    }
     const block = event.target instanceof Element ? event.target.closest<HTMLElement>('.bookmark-block') : null
     const hit = block?.querySelector<HTMLElement>('[data-bookmark]')
     if (block && !hit) return

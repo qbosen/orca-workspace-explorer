@@ -2,7 +2,8 @@ import { assert, test } from 'orca/testing'
 import { buildIndex, type Inventory } from '../sessions'
 import { localInventory, otherHosts } from '../session-source'
 import { arrangeBots, botCount, conversations, entryKey, forOwners, splitRatio } from './conversations'
-import { pruneFavorites, reorderFavorites, toggleFavorite } from './favorites'
+import { toggleFavorite } from './favorites'
+import { moveFavorite, restoreLayout } from './favorite-tree'
 
 function index(data: Partial<Inventory>) {
   return buildIndex(
@@ -239,7 +240,11 @@ test('overlapping worker claims preserve one neutral target in any order, with o
     }))
     for (const order of [bots, [...bots].reverse(), bots.slice(0, 2), bots.slice(0, 2).reverse()]) {
       const view = index({ ...task, bots: order })
+      assert.equal(view.threads[0].botConflict, true)
+      assert.equal(view.threads[0].open, original.open)
       const feed = conversations(view)
+      assert.equal(forOwners(feed, view.bots).length, order.length + 1)
+      assert.equal(botCount(view.bots)?.total, order.length + 1)
       const matches = feed.filter(c => entryKey(c.item) === entryKey(original))
       assert.equal(matches.length, 1)
       const row = matches[0]
@@ -255,6 +260,8 @@ test('overlapping worker claims preserve one neutral target in any order, with o
       }
     }
     const single = index({ ...task, bots: [bots[0]] })
+    assert.equal(single.threads[0].botKey, single.bots[0].key)
+    assert.equal(single.threads[0].botConflict, undefined)
     const row = conversations(single).find(c => c.item.key === original.key)!
     assert.equal(row.source, 'Bot')
     assert.equal(row.item.botKey, single.bots[0].key)
@@ -306,15 +313,16 @@ test('a finished worker needs an exact parent chat match in the linked workspace
   assert.equal(child('unrelated').item.detail, 'demo · main')
 })
 
-test('mixed favorites survive project pruning and tab replacement while an offline entry stays removable', () => {
+test('mixed favorites survive incomplete inventories and tab replacement while an offline entry stays removable', () => {
   const session = (id: string) =>
     index({ snapshots: [{ worktree: 'w', tabs: [{ type: 'agent-session', sessionId: 'chat', id }] }] })
   const key = entryKey(session('tab1').threads[0])
   assert.equal(key, entryKey(session('tab2').threads[0]))
   const favorite = toggleFavorite(['ws:old', 'entry:offline'], key)
-  const reordered = reorderFavorites(favorite, 'fav:' + key, 'fav:entry:offline', 'before')
-  assert.deepEqual(pruneFavorites(reordered, []), [key, 'entry:offline'])
-  assert.deepEqual(toggleFavorite([key, 'entry:offline'], 'entry:offline'), [key])
+  const reordered = moveFavorite(restoreLayout(null, favorite), key, 'entry:offline', 'before')
+  const ids = restoreLayout(reordered, favorite).map(item => item.id)
+  assert.deepEqual(ids, ['ws:old', key, 'entry:offline'])
+  assert.deepEqual(toggleFavorite(ids, 'entry:offline'), ['ws:old', key])
 })
 
 test('unread belongs to the matching session, including its stable root after a clear', () => {
@@ -376,7 +384,24 @@ test('duplicate panes keep one unread mark without adding running sessions', () 
   const view = index({ terminals, agents })
   assert.equal(view.threads.length, 1)
   assert.equal(view.threads[0].unread, true)
+  assert.equal(view.workspaces.w.children!.filter(item => item.unread).length, 1)
   assert.deepEqual(view.workspaces.w.count, { total: 1, running: 0 })
+
+  // The Bot targets b, while a is the only unread pane. Either can be
+  // selected as the most recent project row for the same conversation.
+  const worker = { key: 'worker', title: 'Task', worktreeId: 'w', paneKey: 't:b' }
+  const bots = [{ id: 'bot', name: 'Bot', chats: [{ chatId: 'direct', running: [worker] }] }]
+  for (const order of [terminals, [...terminals].reverse()]) {
+    const panes = order.map((term, i) => ({ ...agents.find(a => a.paneKey === 't:' + term.leafId)!, updatedAt: i + 1 }))
+    const claimed = index({ terminals: order, agents: panes, bots })
+    const target = claimed.workspaces.w.children!.find(item => item.botKey)!
+    const task = conversations(claimed).filter(row => entryKey(row.item) === entryKey(view.threads[0]))
+    assert.equal(task.length, 1)
+    assert.equal(task[0].source, 'Bot')
+    assert.equal(task[0].item.unread, true)
+    assert.equal(task[0].item.open, target.open)
+    assert.equal(target.unread, undefined)
+  }
 })
 
 test('a Bot uses its own read mark and a member unread does not mark the entire room', () => {

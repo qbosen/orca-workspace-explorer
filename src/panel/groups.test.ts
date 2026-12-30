@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import type { Attention, GroupNode, TreeNode, WorkspaceNode } from '../types'
 import { classifyDraggable, resolveDropAction } from './drag-drop'
-import { FAVORITES_SECTION_KEY, addFavorite, removeFavorite } from './favorites'
+import { FAVORITES_SECTION_KEY, addFavorite, toggleFavorite } from './favorites'
 import { groupTree } from './grouping'
 import { NEUTRAL_GROUP_COLOR, groupPaint } from './group-color'
 import {
@@ -12,7 +12,6 @@ import {
   moveProjectToGroup,
   parseGroups,
   projectGroupMenu,
-  pruneGroups,
   removeProjectFromGroup,
   removeProjectFromGroupWithFavorites,
   replaceInManualOrder,
@@ -22,7 +21,7 @@ import {
   type UserGroup
 } from './groups'
 import { HIDDEN_SECTION_KEY, hideProject, resolveReveal, splitSections } from './hidden'
-import { EMPTY_MANUAL_ORDER, reorderProjects } from './manual-order'
+import { reorderProjects } from './manual-order'
 import { allCollapsed, containerKeys, filterNodes, pathTo, rowDescription, visibleRows } from './rows'
 
 function project(
@@ -154,15 +153,6 @@ test('createGroup allows duplicate names and editGroup keeps the group id', () =
   assert.deepEqual(renamed![0].projects, ['p1'])
 })
 
-test('pruneGroups drops missing project keys and deletes groups left empty', () => {
-  const groups: UserGroup[] = [
-    { id: 'g1', name: 'One', projects: ['p1', 'p2'] },
-    { id: 'g2', name: 'Two', projects: ['p3'] }
-  ]
-  assert.equal(pruneGroups(groups, new Set(['p1', 'p2', 'p3'])), null)
-  assert.deepEqual(pruneGroups(groups, new Set(['p1'])), [{ id: 'g1', name: 'One', projects: ['p1'] }])
-})
-
 test('a group whose last project leaves via move or removal is deleted', () => {
   const groups: UserGroup[] = [
     { id: 'g1', name: 'Solo', projects: ['p1'] },
@@ -182,6 +172,7 @@ test('replaceInManualOrder places a newly created group at the project slot', ()
 
 test('ungroup deletes the group and leaves projects in Projects, Favorites at slot, or Hidden', () => {
   const g: UserGroup = { id: 'g1', name: 'Core', projects: ['p2', 'p3'] }
+  const EMPTY_MANUAL_ORDER = { folder: [], flat: [] }
   const inProjects = ungroup(
     { groups: [g], favorites: [], hidden: [], manualOrder: { folder: [], flat: ['p1', 'group:g1', 'p4'] } },
     'g1'
@@ -339,7 +330,7 @@ test('favorited group shows in Favorites in every Group by mode and excludes its
       .map((r) => r.node.key)
     assert.deepEqual(mainProjectKeys, ['p3'])
   }
-  assert.deepEqual(removeFavorite(favs, 'fav:group:g1'), [])
+  assert.deepEqual(toggleFavorite(favs, 'fav:group:g1'), [])
 })
 
 test('hidden group shows as one row in Hidden and hides its projects in every Group by mode', () => {
