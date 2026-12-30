@@ -1,5 +1,11 @@
 # Security and privacy
 
+## Check the edition first
+
+The source on `main` retains the historical 0.5.16 implementation. Its internal credential and private IPC writes can activate tabs, restore chats and change layouts outside the plugin capability checks. On macOS it reads `profile-state.db` in read-only mode for sidebar colors and can send the workspace shortcut through `orca computer hotkey` without per-use confirmation. The [community review](https://github.com/qbosen/orca-workspace-explorer/issues/1) explains the restrictions on these calls.
+
+For an installation decision, read the [Community 0.5.17 security notes](https://github.com/qbosen/orca-workspace-explorer/blob/v0.5.17/SECURITY.md) or the [Dev security notes](https://github.com/qbosen/orca-workspace-explorer/blob/develop/SECURITY.md) for the revision you intend to install. Community and Dev have different IDs. Only Dev can import settings from the published Community 0.5.17 backup. The remaining sections describe the legacy source on this branch.
+
 ## Before installation
 
 Review the source and the exact version you are installing. The HTML panel talks to a trusted Node-compatible worker. Orca lists `workspace:read`, `workspace:write`, `terminal:send`, `agent:read` and `storage:own`. A trusted worker can access files and run programs with your operating system account's privileges. Approval extends beyond those five capabilities.

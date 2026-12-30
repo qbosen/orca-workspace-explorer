@@ -2,36 +2,68 @@
 
 [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Security and privacy](SECURITY.md)
 
-Browse a worktree above while keeping recent conversations in view below. This independent Orca desktop plugin brings projects, bots, group chats and Floating conversations into one resizable sidebar. The panel uses Chinese and English labels.
+Browse projects and recent conversations in the same Orca sidebar. Both editions support worktrees, favorite folders, drag sorting, search and custom chat tabs.
 
-![Workspace Explorer with a sample project tree and recent conversations](images/cover.jpg)
+## Choose an edition
 
-## Install
+| | Community 0.5.17 | Workspace Explorer (Dev) |
+| --- | --- | --- |
+| Best for | Catalog updates and public Orca interfaces | Native Bot data and more precise navigation |
+| Project chats | Open the workspace and select the chat there | Select the original tab or try to restore an eligible session |
+| Bots | Initials and host groups | Local portraits, native folders, group rooms and topics when available |
+| Floating chats | Choose the chat in Threads | Optional macOS Accessibility to find and click the matching row |
+| Install key | `qbosen.workspace-explorer` | `qbosen.workspace-explorer-dev` from Git |
+| Updates | Orca community catalog | The `develop` branch or a pinned commit |
 
-Use Orca Desktop 1.4.321 or later. This release was tested on macOS with Orca 1.4.326. Windows and Linux have not been validated. Theme matching and workspace creation use macOS-specific tools. The plugin depends on internal APIs that can change between versions.
+A paired Bot request may open a chat on another host without selecting it in your current window. Neither edition guarantees cross-device focus.
 
-**Review the [security notes](SECURITY.md) before approving the plugin.** Its trusted worker runs with your OS account's access. It uses the Orca CLI, the local runtime connection and configured paired hosts. Workspace actions can change or delete real worktrees. Agent prompts pass through process arguments. Keep secrets out of them. Agent initials are drawn locally. External project icon requests are separate and disabled by default.
+**This repository’s `main` branch is the guide and retains the legacy 0.5.16 implementation.** Installing `@main` or its ZIP gives you the older build with private runtime access. Use one of the paths below. Orca Desktop 1.4.321 or later is required. On Linux, substitute `orca-ide` for `orca`.
 
-### From GitHub
+### Community
+
+Start here for the [catalog edition](https://orca.dev/plugins/qbosen/orca-workspace-explorer). Review the [0.5.17 guide](https://github.com/qbosen/orca-workspace-explorer/blob/v0.5.17/README.md) and [security notes](https://github.com/qbosen/orca-workspace-explorer/blob/v0.5.17/SECURITY.md). The trusted worker uses public Host APIs and the official CLI for navigation. On macOS the native workspace shortcut asks for confirmation each time.
 
 ```sh
-orca plugin install qbosen/orca-workspace-explorer@v0.5.16
+orca plugin install qbosen.workspace-explorer --catalog community --json
 ```
 
-Check the repository and permissions in the CLI prompt before approving. Then select **Workspace Explorer** on the right or run `orca plugin open qbosen.workspace-explorer`. To follow the latest stable tag, omit `@v0.5.16` when installing.
+### Dev
 
-### From a local folder
+Dev is maintained independently of the community catalog. It reads Orca’s internal runtime credential and calls private IPC to inspect Bot data, activate tabs, restore sessions and change layouts. These writes fall outside the [community review requirements](https://github.com/qbosen/orca-workspace-explorer/issues/1). On macOS it reads `profile-state.db` for sidebar colors and can send the workspace shortcut without asking each time. Optional Floating navigation can read window text via Accessibility.
 
-Download the [source ZIP and checksum](https://github.com/qbosen/orca-workspace-explorer/releases/tag/v0.5.16), verify the checksum and extract the ZIP. In the directory containing `orca-plugin.json`, run the following commands.
+Before installing, check that `develop` is available and declares `workspace-explorer-dev`. Review its [installation guide](https://github.com/qbosen/orca-workspace-explorer/blob/develop/README.md) and [security notes](https://github.com/qbosen/orca-workspace-explorer/blob/develop/SECURITY.md). Keep the explicit ref. Omitting it can select the stable community tag.
 
 ```sh
-orca plugin validate .
-orca plugin install .
+orca plugin install qbosen/orca-workspace-explorer@develop --json
 ```
 
-After approval, run `orca plugin open local.workspace-explorer`. To update this installation after changing the folder contents, run `orca plugin update local.workspace-explorer`.
+### Verify, open and update
 
-GitHub and local installations have separate Orca stores but share [backups](#local-preferences) in the same Orca profile. Keep only one active. Use `orca plugin list` to check the installed key.
+Both editions run a trusted worker with your OS account’s access. Check the publisher, source, commit and permissions before running the approval command returned by Orca. Use `orca plugin list --json` to verify the installed key and source.
+
+| Edition | Open | Update |
+| --- | --- | --- |
+| Community | `orca plugin open qbosen.workspace-explorer` | `orca plugin update qbosen.workspace-explorer` |
+| Git Dev | `orca plugin open qbosen.workspace-explorer-dev` | `orca plugin update qbosen.workspace-explorer-dev` |
+
+Branch updates can retain prior approval. To pin Dev, replace `develop` in the install command with the full SHA of a reviewed Dev commit. A Dev folder install uses `local.workspace-explorer-dev` and updates from the original directory.
+
+### Bring settings into Dev
+
+The editions have separate Orca stores. Community saves local backups under `~/.config/workspace-explorer/` and Dev under `~/.config/workspace-explorer-dev/`. Keep one install per edition. Git and folder installs of Dev share the Dev backup directory.
+
+1. Save settings in Community and back up both directories. The legacy 0.5.16 build also wrote to the Community directory. Check its contents if you used both.
+2. In the same Orca profile, open Dev and choose **Display options → Import community settings**. Review the counts. Cancel leaves Dev unchanged.
+3. Import replaces the corresponding settings, including favorites, folders, sorting, display preferences and chat tabs. An empty favorites list clears existing favorites. Missing settings, permissions, message preview mode and model choices stay unchanged.
+
+This is a one-time local copy. Community 0.5.17 cannot import from Dev. If switching folders restores another panel, disable the unused edition in Settings → Plugins. Keep the old installation until you have verified the migration. Uninstalling deletes its Orca store.
+
+<details>
+<summary>Legacy 0.5.16 reference for the source and screenshots on main</summary>
+
+![Legacy 0.5.16 with synthetic projects and conversations](images/cover.jpg)
+
+The following controls describe the historical implementation on this branch. See [its access and privacy notes](SECURITY.md) before using it.
 
 ## Interface language
 
@@ -106,6 +138,8 @@ orca plugin check . --json
 - `bun scripts/audit-floating.ts --caller-only` checks live accessibility matches for open Floating chats on macOS. It never clicks. Exit code 2 means there were no open chats.
 - `bun scripts/audit-live.ts --local-only` checks the current route map against local inventory without activating any destination. Omit the flag to include paired hosts. Output contains counts only.
 - `python3 scripts/source-archive.py` checks the release inputs and creates a standalone source ZIP in `dist/`. [Upstream tracking](docs/upstream.md) records the exact base and how to compare revisions.
+
+</details>
 
 ## Credits and license
 

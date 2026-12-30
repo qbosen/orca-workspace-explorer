@@ -2,34 +2,68 @@
 
 [English](README.md) · [版本记录](CHANGELOG.md) · [安全与数据](SECURITY.md)
 
-在 Orca 右侧边栏，上方浏览工作树、机器人和群聊，下方按最近活动时间找回对话。项目、机器人、群聊和单条会话都可以加入同一份收藏。
+在 Orca 右侧栏同时浏览项目和最近对话。两个版本都支持工作树、收藏目录、拖动排序、搜索和自定义对话页签。
 
-![双面板预览，使用示例数据](images/cover.jpg)
+## 如何选择版本
 
-## 安装
+| | 社区版 0.5.17 | Workspace Explorer (Dev) |
+| --- | --- | --- |
+| 适合谁 | 希望从市场更新，使用公开接口 | 需要原生机器人数据和更精确的定位 |
+| 项目对话 | 打开所属工作区，再手动选择对话 | 定位原标签，或尝试恢复符合条件的会话 |
+| 机器人 | 显示首字，按主机分组 | 数据可用时显示本机头像、原生目录、群聊房间和话题 |
+| 浮动对话 | 从 Threads 手动选择 | 可选用 macOS 辅助功能查找并点选对应条目 |
+| 安装标识 | `qbosen.workspace-explorer` | 从 Git 安装时为 `qbosen.workspace-explorer-dev` |
+| 更新来源 | Orca 社区市场 | `develop` 分支或固定提交 |
 
-需要 Orca 桌面版 1.4.321 或更新版本。本版的验证环境为 macOS 和 Orca 1.4.326。Windows 和 Linux 尚未验证，主题匹配和新建工作树窗口依赖 macOS 工具。插件使用受信任的本地进程和 Orca 内部接口，请先阅读[数据和权限](#数据和权限)。
+配对主机可能已经打开机器人会话，但本机窗口仍停留在原对话。两版都无法保证跨设备聚焦。
 
-### 从 GitHub 安装
+**本仓库的 `main` 分支提供选版指南，保留了 0.5.16 的旧实现。** 直接安装 `@main` 或它的源码包会得到使用内部运行时的旧版。请按以下方式选择安装来源。需要 Orca 桌面版 1.4.321 或更新版本。Linux 上请将 `orca` 换成 `orca-ide`。
+
+### 社区版
+
+希望从[社区市场](https://orca.dev/plugins/qbosen/orca-workspace-explorer)更新时，建议选择社区版。安装前可查看 [0.5.17 使用指南](https://github.com/qbosen/orca-workspace-explorer/blob/v0.5.17/README.zh-CN.md)与[安全说明](https://github.com/qbosen/orca-workspace-explorer/blob/v0.5.17/SECURITY.md)。受信任的工作进程使用公开宿主接口和官方 CLI 导航。在 macOS 上发送新建工作区快捷键前，每次都会询问。
 
 ```sh
-orca plugin install qbosen/orca-workspace-explorer@v0.5.16
+orca plugin install qbosen.workspace-explorer --catalog community --json
 ```
 
-请核对命令行提示的来源和权限。确认授权后，在右侧栏选择 Workspace Explorer，或运行 `orca plugin open qbosen.workspace-explorer`。若要跟随最新稳定版本，安装时省略 `@v0.5.16`。
+### Dev 版
 
-### 从本地目录安装
+Dev 版独立于社区市场分发。它会读取 Orca 内部运行时凭据，通过私有 IPC 查询机器人数据、激活标签、恢复会话和改变布局。这些写操作不符合[社区审核要求](https://github.com/qbosen/orca-workspace-explorer/issues/1)。在 macOS 上，它还会读取 `profile-state.db` 匹配侧栏配色，可在未逐次确认的情况下发送新建工作区快捷键。启用浮动对话定位后，辅助功能可能读取窗口文字。
 
-下载[源码包和校验文件](https://github.com/qbosen/orca-workspace-explorer/releases/tag/v0.5.16)，核对校验值后解压。在包含 `orca-plugin.json` 的目录中运行以下命令。
+请先确认仓库提供 `develop` 分支，清单 ID 为 `workspace-explorer-dev`，并查看该分支的[使用指南](https://github.com/qbosen/orca-workspace-explorer/blob/develop/README.zh-CN.md)和[安全说明](https://github.com/qbosen/orca-workspace-explorer/blob/develop/SECURITY.md)。安装时保留 `@develop`，省略它可能选中社区版稳定标签。
 
 ```sh
-orca plugin validate .
-orca plugin install .
+orca plugin install qbosen/orca-workspace-explorer@develop --json
 ```
 
-检查 Orca 显示的插件来源和权限。决定信任后，按 CLI 提示确认授权。安装完成后，在右侧栏选择 Workspace Explorer，或运行 `orca plugin open local.workspace-explorer`。从本地目录安装时，更新源码后运行 `orca plugin update local.workspace-explorer`。
+### 核对安装、打开和更新
 
-GitHub 版与本地版使用独立的 Orca 存储，同一 Orca 配置下的安装项共用[本地备份](#本地配置)。建议只启用一个版本。运行 `orca plugin list` 可查看安装标识。
+两版都以当前系统账户的权限运行受信任的工作进程。核对发布者、来源、提交和权限，确认信任后再使用 Orca 返回的授权命令。安装后用 `orca plugin list --json` 检查标识和来源。
+
+| 版本 | 打开 | 更新 |
+| --- | --- | --- |
+| 社区版 | `orca plugin open qbosen.workspace-explorer` | `orca plugin update qbosen.workspace-explorer` |
+| Git 安装的 Dev 版 | `orca plugin open qbosen.workspace-explorer-dev` | `orca plugin update qbosen.workspace-explorer-dev` |
+
+分支更新可能沿用已有授权。若要锁定核验过的 Dev 版本，安装时将 `develop` 换成该提交的完整 SHA。从本地目录安装 Dev 版时，标识为 `local.workspace-explorer-dev`，更新仍读取原安装目录。
+
+### 将设置导入 Dev 版
+
+两版使用独立的 Orca 存储。社区版在 `~/.config/workspace-explorer/` 备份，Dev 版在 `~/.config/workspace-explorer-dev/` 备份。Git 和目录安装的 Dev 版共用 Dev 备份目录，每版保留一份安装即可。
+
+1. 在社区版保存设置，先备份两边的目录。历史版 0.5.16 也写过社区版目录，若两版都用过，请核对备份来源。
+2. 在同一 Orca 配置下打开 Dev 版，选择「显示设置 → 从社区版导入设置」。核对变更数量，选择「取消」会保留当前设置。
+3. 确认后，来源中的收藏、目录、排序、显示偏好和对话页签等会替换对应设置。空收藏列表会清空已有收藏。来源缺失的设置以及当前授权、消息预览方式和模型选择保持原样。
+
+每次导入只在本机复制一次。社区版 0.5.17 尚无从 Dev 版导入的入口。切换文件夹后若 Orca 恢复了另一个面板，可在「设置 → 插件」停用暂时不用的版本。核对迁移结果前请保留旧安装，卸载会删除对应的 Orca 存储。
+
+<details>
+<summary>查看 main 分支保留的 0.5.16 旧版说明和截图</summary>
+
+![0.5.16 旧版面板，使用合成数据](images/cover.jpg)
+
+下文仅介绍此分支中的历史实现，使用前请先阅读[旧版安全说明](SECURITY.md)。
 
 ## 界面语言
 
@@ -92,6 +126,8 @@ GitHub 版与本地版使用独立的 Orca 存储，同一 Orca 配置下的安�
 - 插件在本地绘制 Agent 字母标记，无需下载厂商图标。
 - 「加载外部项目图标」默认关闭。使用远程头像的项目会回退到字母标记，本地图标、表情和支持的上传图片仍会显示。在显示设置中开启后，可能向 GitHub 请求头像或向 Google 请求网站图标，服务方可能获知仓库所有者、站点域名及来源 IP。配对主机清单会随面板刷新自动查询。插件没有自己的遥测服务。详见[数据来源与跳转限制](docs/sessions.md)。
 - 左侧 Threads 的完整归档、部分远端对话和群聊无法通过现有接口还原。群聊列表可见，但不读取群聊正文。没有定位入口的条目会保留只读状态。Orca 升级可能改变内部接口。
+
+</details>
 
 ## 来源与许可
 
