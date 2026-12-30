@@ -63,8 +63,33 @@ function inDesktop(lines: string[], index: number) {
 
 // The renderer keeps a separate selection from the runtime inventory. Only the native
 // Threads action below selects a chat in the renderer. Never send a second activation.
-export async function locateFloatingThread(rpc: OrcaCall, cli: Cli, sessionId: string, tabId: string) {
+// A lookup may outlive either the user's consent or the latest navigation.
+// Check before each read and the single click, including post-click verification.
+export async function openFloatingThread(
+  rpc: OrcaCall, cli: Cli, sessionId: string, tabId: string,
+  current: () => boolean, allowed: () => Promise<boolean>
+) {
+  const stopped = Symbol()
+  const check = async () => {
+    if (!current() || !(await allowed()) || !current()) throw stopped
+  }
+  try {
+    const click = await locateFloatingThread(rpc, cli, sessionId, tabId, check)
+    const result = await click()
+    await check()
+    return result
+  } catch (error) {
+    if (error === stopped) return { opened: false as const, notice: '' }
+    throw error
+  }
+}
+
+export async function locateFloatingThread(
+  rpc: OrcaCall, cli: Cli, sessionId: string, tabId: string,
+  check: () => Promise<void> = async () => {} // The standalone read-only audit never invokes the click.
+) {
   async function readTab() {
+    await check()
     const { snapshots } = (await rpc('session.tabs.listAll', {})) as { snapshots: Tabs[] }
     const frame = snapshots.find((s) => s.worktree === FLOATING_WORKSPACE_ID)
     const tab = frame?.tabs.find((t) => t.type === 'agent-session' && t.id === tabId && t.sessionId === sessionId)
@@ -84,6 +109,7 @@ export async function locateFloatingThread(rpc: OrcaCall, cli: Cli, sessionId: s
   const { title, agent } = await readTab()
   const appArgs = ['--app', bundle, '--environment', 'local']
   // Never put titles, chat IDs or window text on the command line or into error messages.
+  await check()
   const list = (await cli(['computer', 'list-windows', ...appArgs]).catch(() => {
     throw new Error(unavailable)
   })) as { app: App; windows: WindowInfo[] }
@@ -98,6 +124,7 @@ export async function locateFloatingThread(rpc: OrcaCall, cli: Cli, sessionId: s
   const id = list.windows[0].id
   const scope = [...appArgs, '--session', session, '--window-id', String(id), '--no-screenshot']
   async function observe(...args: string[]) {
+    await check()
     const { snapshot: s } = (await cli(['computer', 'get-app-state', ...scope, ...args]).catch(() => {
       throw new Error(unavailable)
     })) as { snapshot: Snapshot }
@@ -156,6 +183,7 @@ export async function locateFloatingThread(rpc: OrcaCall, cli: Cli, sessionId: s
   }
   await verify()
   return async () => {
+    await check()
     const result = (await cli(['computer', 'click', ...scope, '--element-index', button]).catch(() => {
       throw new Error('未确认原生对话点击，请检查 Threads。未重试。')
     })) as { action?: { delivery?: string; verification?: { reason?: string } } }

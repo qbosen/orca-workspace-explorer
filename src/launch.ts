@@ -1,9 +1,9 @@
 // Starts an agent through Orca's own CLI, the one call that takes a model, effort, prompt and
 // chat-or-terminal choice (the plugin host API's `agent.launch` takes only an agent and a prompt).
 import { execFile } from 'node:child_process'
-import { childEnv } from './catalog/run'
+import { childEnv, findOrcaCli } from './catalog/run'
 import { LAUNCH_FAILURE, type AgentLaunch } from './types'
-import { findOrcaCli, worktreeSelector } from './worktree'
+import { worktreeSelector } from './worktree'
 
 const LAUNCH_TIMEOUT_MS = 60_000
 
@@ -39,7 +39,7 @@ export async function launchAgent(
     const cli = locate()
     if (cli) {
       const ok = await new Promise<boolean>((resolve) => {
-        execute(cli, launchArgs(launch), { timeout: LAUNCH_TIMEOUT_MS, env: childEnv() }, (error, stdout) => {
+        execute(cli, launchArgs(launch), { timeout: LAUNCH_TIMEOUT_MS, env: childEnv(), windowsHide: true }, (error, stdout) => {
           if (error) return resolve(false)
           try {
             resolve(JSON.parse(stdout)?.ok === true)

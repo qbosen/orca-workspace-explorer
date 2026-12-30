@@ -303,6 +303,7 @@ async function main() {
               return {
                 'sessions.load': index,
                 'tree.load': tree,
+                'platform.get': { workspaceDialog: true, floatingThreads: true, sidebarTheme: true, commandKey: true, workspaceCatalogs: false },
                 'theme.get': { dark: null, light: null },
                 'agents.installed': null,
                 'agents.text': {}
@@ -824,6 +825,7 @@ async function main() {
                 'tree.load': tree,
                 'agents.installed': null,
                 'agents.text': {},
+                'platform.get': { workspaceDialog: true, floatingThreads: true, sidebarTheme: true, commandKey: true, workspaceCatalogs: false },
                 'theme.get': { dark: null, light: null }
               }[k])
           }

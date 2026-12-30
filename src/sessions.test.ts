@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { buildIndex, type Inventory, type Item, type Target } from './sessions'
-import { localInventory, openTarget, otherHosts } from './session-source'
+import { createAgentSupplement, localInventory, openTarget, otherHosts } from './session-source'
 import { supportsRequest } from './orca-connection'
 import { conversations } from './panel/conversations'
 import { filterItems } from './panel/session-view'
@@ -199,6 +199,42 @@ test('only incomplete inventories need another agent projection, and native titl
   }
 })
 
+test('a complete ps can omit local tabless chats; only the missing metadata is supplemented once per minute', async () => {
+  let now = 1
+  let reads = 0
+  let opened = false
+  const supplement = createAgentSupplement(() => now)
+  const floating = 'global-floating-terminal'
+  const load = () => localInventory(async method => {
+    if (method === 'worktree.ps') return { worktrees: [{ worktreeId: 'normal', agents: [] }] }
+    if (method === 'agent.list') {
+      reads++
+      const agent = { kind: 'chat', worktreeId: floating, orcaSessionId: 'extra', title: 'Additional', lastAssistantMessage: 'PRIVATE' }
+      return { agents: [
+        agent, { ...agent, orcaSessionId: 'known' }, { ...agent, orcaSessionId: 'remote', hostId: 'runtime:peer' },
+        { ...agent, paneKey: 'structured-agent-session-known:leaf', orcaSessionId: 'root' },
+        { ...agent, worktreeId: 'normal' }, { ...agent, worktreeId: 'hidden' }, { ...agent, worktreeId: 'unverified' }
+      ] }
+    }
+    const tabs = (opened ? ['known', 'extra'] : ['known']).map(sessionId =>
+      ({ type: 'agent-session', id: 'tab-' + sessionId, sessionId }))
+    return { bots: [], groups: [], terminals: [], snapshots: [
+      { worktree: floating, tabs }, { worktree: 'hidden', tabs: [] }
+    ] }
+  }, supplement)
+  const first = await load()
+  assert.deepEqual(first.agents.map(a => a.worktreeId), [floating, 'hidden'])
+  assert.ok(!JSON.stringify(first.agents).includes('PRIVATE'))
+  assert.equal(project(first).view.workspaces[floating].children!.length, 2)
+  now += 10_000
+  opened = true
+  assert.deepEqual((await load()).agents.map(a => a.worktreeId), ['hidden'])
+  assert.equal(reads, 1)
+  now += 50_000
+  await load()
+  assert.equal(reads, 2)
+})
+
 test('tab, /clear successor, agent.list and ps are one session, identical titles are not identities', () => {
   const worktreeId = 'repo::/code'
   const paneKey = 'structured-agent-session-new:abc'
@@ -225,6 +261,21 @@ test('tab, /clear successor, agent.list and ps are one session, identical titles
     sessionId: 'new',
     workspaceId: 'identity:wt2:local:uuid'
   })
+})
+
+test('Windows names use the final folder while navigation keeps the original identity and tab IDs', () => {
+  const worktreeId = 'repo::\\\\wsl$\\Ubuntu\\home\\Demo::workspace:two'
+  const tab = { type: 'agent-session', id: 'tab', title: 'Demo chat', sessionId: 'chat' }
+  const { view, target } = project({
+    worktrees: [{ worktreeId, identity: { key: 'wt2:local:uuid' } }, { worktreeId: 'folder:home', identity: { key: 'skip' } }],
+    snapshots: [{ worktree: worktreeId, tabs: [tab] }]
+  })
+  const item = view.workspaces['identity:wt2:local:uuid']
+  assert.equal(item.label, 'Demo')
+  assert.deepEqual(target(item.children![0]), {
+    kind: 'tab', worktree: worktreeId, workspaceId: 'identity:wt2:local:uuid', tabId: 'tab', sessionId: 'chat'
+  })
+  assert.deepEqual(target(view.workspaces['folder:home']), { kind: 'workspace', workspaceId: 'folder:home' })
 })
 
 test('one running session in two leaves keeps both handles; waiting agents, plain shells and tabs stay distinguishable', () => {
@@ -376,6 +427,56 @@ test('a bot has all its chats, including closed and tab-only rows, and separate 
   assert.deepEqual(target(chats[1]), { kind: 'bot', bot: 'id', chatId: 'old', home: 'folder:f' })
   assert.equal(chats[0].children!.length, 1)
   assert.equal(view.threads.length, 0)
+})
+
+test('bots.chatTree host-qualified placements override legacy links without claiming a paired twin', async () => {
+  const id = 'r::D:\\Work\\Demo'
+  const host = 'runtime:peer'
+  const inventory = await localInventory(async method => {
+    if (method === 'worktree.ps') return { worktrees: [{ worktreeId: id, agents: [] }] }
+    if (method === 'bots.list') return { bots: [{ id: 'bot', name: 'Bot' }] }
+    if (method === 'bots.chatTree') return {
+      chats: [{ chatId: 'local' }, { chatId: 'remote' }],
+      workspaceChats: { [id]: 'remote' },
+      workspaceChatsByHost: { ['local\0' + id]: 'local', [host + '\0' + id]: 'remote' }
+    }
+    return { terminals: [], snapshots: [], chats: [], groups: [] }
+  })
+  const sizes = () => project(inventory).view.bots[0].children!.map(chat => chat.children!.length)
+  assert.deepEqual(sizes(), [1, 0])
+  inventory.worktrees[0].hostId = host
+  assert.deepEqual(sizes(), [0, 1])
+  inventory.worktrees[0].hostId = 'local'
+  delete inventory.bots[0].workspaceChatsByHost!['local\0' + id]
+  assert.deepEqual(sizes(), [0, 0])
+  delete inventory.bots[0].workspaceChatsByHost
+  assert.deepEqual(sizes(), [0, 1])
+})
+
+test('a remote worker and agent with the same pane cannot claim a local terminal or rename it', () => {
+  const worktreeId = 'same'
+  const paneKey = 'tab:leaf'
+  const pair = { hostId: 'runtime:other', worktreeId, paneKey }
+  const { view, target } = project({
+    worktrees: [{ worktreeId, hostId: 'local' }],
+    agents: [{ ...pair, title: 'Wrong host' }],
+    terminals: [{ worktreeId, tabId: 'tab', leafId: 'leaf', handle: 'local-pane', title: 'Local terminal' }],
+    bots: [{ id: 'b', name: 'Bot', chats: [{ chatId: 'c', running: [{ ...pair, key: 'job', title: 'Remote' }] }] }]
+  })
+  const terminal = view.workspaces.same.children![0]
+  assert.equal(terminal.label, 'Local terminal')
+  assert.deepEqual(target(terminal), { kind: 'terminal', handle: 'local-pane' })
+  assert.equal(terminal.botKey, undefined)
+  assert.equal(target(view.bots[0].children![0].children![0]), undefined)
+})
+
+test('conflicting raw IDs in one inventory never inherit an arbitrary project or tab target', () => {
+  const { view, targets } = project({
+    worktrees: ['local', 'runtime:pair'].map(hostId => ({ hostId, worktreeId: 'twin' })),
+    snapshots: [{ worktree: 'twin', tabs: [{ id: 'tab', type: 'agent-session', sessionId: 'unknown' }] }]
+  })
+  assert.equal(view.partial, true)
+  assert.equal(targets.size, 0)
 })
 
 function botNavigation() {

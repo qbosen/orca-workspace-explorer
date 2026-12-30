@@ -1,11 +1,22 @@
 import { assert, test } from 'orca/testing'
-import { fontContainer, readFontFace } from './pluginfont'
+import { join, resolve } from 'node:path'
+import { fontContainer, fontPluginsDir, readFontFace } from './pluginfont'
 import { GEIST_URL } from './panel/font-data'
 
-const root = '/plugins/a.b/abc123'
+test('font lookup stays in the supplied profile and skips unknown directories outside macOS', () => {
+  const profile = resolve('profile with spaces')
+  assert.equal(fontPluginsDir(profile), join(profile, 'plugins'))
+  assert.equal(fontPluginsDir('', 'win32'), '')
+  assert.equal(fontPluginsDir('D:\\Profile Files\\Orca', 'win32'), 'D:\\Profile Files\\Orca\\plugins')
+  assert.equal(fontPluginsDir('\\\\remote\\profile', 'win32'), '')
+  assert.equal(fontPluginsDir('\\relative', 'win32'), '')
+  assert.equal(fontPluginsDir('relative', 'linux'), '')
+})
+
+const root = resolve('/plugins/a.b/abc123')
 const files: Record<string, unknown> = {
-  '/plugins/plugins.lock.json': { plugins: { 'a.b': { contentHash: 'abc123' } } },
-  [`${root}/orca-plugin.json`]: {
+  [join('/plugins', 'plugins.lock.json')]: { plugins: { 'a.b': { contentHash: 'abc123' } } },
+  [join(root, 'orca-plugin.json')]: {
     contributes: {
       fonts: [
         {

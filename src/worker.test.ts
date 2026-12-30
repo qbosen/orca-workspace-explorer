@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import * as main from './worker'
+import { parseCliAgents } from './titles'
 
 const project = { id: 'p1', name: 'app', kind: 'git', hostId: 'local', path: '/Users/me/Space/app' }
 const workspace = {
@@ -166,6 +167,30 @@ test('titles come from the CLI by folder path, with a trailing slash ignored', a
     w1: { title: 'Fix tests', message: 'Done.', messageAt: 1 }
   })
   assert.deepEqual(calls, [])
+})
+
+test('Windows titles distinguish projects that share a path and preserve secondary folder IDs', async () => {
+  const path = 'D:\\项目\\App'
+  const workspaces = [
+    { id: 'identity:first', projectId: 'r1', path },
+    { id: 'identity:second', projectId: 'r2', path },
+    { id: 'r1::' + path + '::workspace:more', projectId: 'r1', path },
+    { id: 'identity:third', projectId: 'r3', path },
+    { id: 'identity:paired', projectId: 'r1', path, hostId: 'runtime:other' }
+  ]
+  const api = { host: { call: async () => ({ workspaces }) } } as unknown as OrcaWorkerApi
+  const agents = parseCliAgents(JSON.stringify({ result: { agents: [
+    { worktreeId: 'r1::d:/项目/App', title: 'First' },
+    { worktreeId: 'r1::d:/项目/App', hostId: 'runtime:other', title: 'Paired', updatedAt: 9 },
+    { worktreeId: 'r2::' + path, title: 'Second' },
+    { worktreeId: 'r1::d:/项目/App::workspace:more', title: 'More' }
+  ] } }))
+  assert.deepEqual(await main.loadTitles(api, async () => agents), {
+    'identity:first': { title: 'First' },
+    'identity:paired': { title: 'Paired' },
+    'identity:second': { title: 'Second' },
+    ['r1::' + path + '::workspace:more']: { title: 'More' }
+  })
 })
 
 test('without the CLI, titles come from agents.list per workspace', async () => {

@@ -1,3 +1,4 @@
+import { join, resolve } from 'node:path'
 import { assert, test } from 'orca/testing'
 import { createThemeReader, readSidebarLooks, resolveSidebarLooks, type ReadThemeTokens } from './apptheme'
 
@@ -47,8 +48,8 @@ test('the tinted mode mixes the tint into the app background, capped at 35%', as
 })
 
 const files: Record<string, unknown> = {
-  '/p/plugins.lock.json': { version: 1, plugins: { 'acme.night': { contentHash: 'abc123' } } },
-  '/p/acme.night/abc123/orca-plugin.json': {
+  [join('/p', 'plugins.lock.json')]: { version: 1, plugins: { 'acme.night': { contentHash: 'abc123' } } },
+  [resolve('/p/acme.night/abc123/orca-plugin.json')]: {
     contributes: {
       themes: [
         { id: 'night', path: 'themes/night.json' },
@@ -57,8 +58,8 @@ const files: Record<string, unknown> = {
       ]
     }
   },
-  '/p/acme.night/abc123/themes/night.json': { tokens: { '--worktree-sidebar': '#111111', '--other': 5 } },
-  '/p/outside.json': { tokens: { '--worktree-sidebar': '#ffffff' } }
+  [resolve('/p/acme.night/abc123/themes/night.json')]: { tokens: { '--worktree-sidebar': '#111111', '--other': 5 } },
+  [resolve('/p/outside.json')]: { tokens: { '--worktree-sidebar': '#ffffff' } }
 }
 const readFromFiles = createThemeReader('/p', async (path) => {
   if (!(path in files)) throw new Error(`no such file: ${path}`)

@@ -78,6 +78,25 @@ test('launch exposes only the fixed message on refusal, timeout, stderr, malform
   )
 })
 
+test('a Windows folder workspace and literal prompt use separate arguments without a visible console', async () => {
+  const workspaceId = 'repo::D:\\Projects\\Demo & Tools::workspace:second'
+  const prompt = '--example="& %text%"\nnext line'
+  const exe = 'C:\\Program Files\\Orca\\resources\\bin\\orca.exe'
+  await launchAgent(
+    { agent: 'pi', workspaceId, prompt, model: 'provider/model', surface: 'terminal' },
+    (file, args, opts, done) => {
+      assert.equal(file, exe)
+      assert.equal(opts.windowsHide, true)
+      assert.deepEqual(args, [
+        'agent', 'launch', '--agent', 'pi', '--worktree', 'id:' + workspaceId, '--focus', '--json',
+        '--surface', 'terminal', '--model=provider/model', '--prompt=' + prompt
+      ])
+      done(null, '{"ok":true}', '')
+    },
+    () => exe
+  )
+})
+
 test('only a confirmed launch succeeds, without returning CLI data', async () => {
   let calls = 0
   const result = await launchAgent(

@@ -57,6 +57,7 @@ src/catalog/catalogs.ts
 src/catalog/parse.test.ts
 src/catalog/parse.ts
 src/catalog/probe.ts
+src/catalog/run.test.ts
 src/catalog/run.ts
 src/config-backup.test.ts
 src/config-backup.ts
@@ -73,6 +74,7 @@ src/launch.ts
 src/newworktree.test.ts
 src/newworktree.ts
 src/node-shims.d.ts
+src/orca-connection.test.ts
 src/orca-connection.ts
 src/panel/age.test.ts
 src/panel/age.ts
@@ -141,6 +143,8 @@ src/panel/tooltip.ts
 src/panel/view.ts
 src/panel/workspace-selection.test.ts
 src/panel/workspace-selection.ts
+src/paths.ts
+src/platform.ts
 src/plugin-files.test.ts
 src/plugin-files.ts
 src/pluginfont.test.ts

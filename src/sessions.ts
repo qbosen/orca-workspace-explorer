@@ -1,5 +1,6 @@
 // Only metadata needed to draw or locate a session crosses this boundary. Never return RPC records.
 import { agentLabel } from './panel/agents'
+import { normalizePath, workspaceSuffix } from './paths'
 
 export type Status =
   | 'working'
@@ -88,6 +89,7 @@ type Activity = {
 }
 export type Agent = Activity & {
   worktreeId: string
+  hostId?: string
   paneKey?: string
   orcaSessionId?: string | null
   kind?: string
@@ -163,6 +165,7 @@ type Worker = {
   worktreeId?: string
   paneKey?: string
   host?: string
+  hostId?: string
   state?: string
   waitsOnBackground?: boolean
   idle?: boolean
@@ -191,6 +194,7 @@ export type Bot = {
   server?: string
   chats: Chat[]
   workspaceChats?: Record<string, string>
+  workspaceChatsByHost?: Record<string, string>
   unavailable?: boolean
 }
 type Member = { botId: string; sessionId: string }
@@ -332,6 +336,13 @@ function childItems(parent: string, a?: Activity): Item[] {
   return roots
 }
 
+function workspaceLabel(id: string) {
+  const cut = id.indexOf('::')
+  const raw = cut < 0 ? id : id.slice(cut + 2)
+  const path = normalizePath(raw.slice(0, raw.length - workspaceSuffix(raw).length))
+  return path.slice(path.lastIndexOf('/') + 1) || path || id
+}
+
 function entryId(w: Work): string {
   return w.identity?.key && !w.worktreeId.startsWith('folder:') ? 'identity:' + w.identity.key : w.worktreeId
 }
@@ -412,7 +423,7 @@ export function buildIndex(data: Inventory, targets: Map<string, Target>): Sessi
   return index
 }
 
-function paneSessionId(pane: string) {
+export function paneSessionId(pane: string) {
   return /^structured-agent-session-(.+):[^:]+$/.exec(pane)?.[1]
 }
 
@@ -427,8 +438,21 @@ function excludesProjectThreads(work?: Work): boolean {
 }
 
 function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: SessionIndex) {
-  const { partial, server } = data
-  const work = new Map(data.worktrees.map((w) => [w.worktreeId, w]))
+  const { server } = data
+  const work = new Map<string, Work>()
+  const ambiguous = new Set<string>()
+  for (const w of data.worktrees) {
+    const prior = work.get(w.worktreeId)
+    if (prior && (prior.hostId || 'local') !== (w.hostId || 'local')) ambiguous.add(w.worktreeId)
+    work.set(w.worktreeId, w)
+  }
+  // Raw tab and terminal selectors cannot disambiguate twins in one response.
+  for (const id of ambiguous) work.delete(id)
+  if (ambiguous.size) {
+    index.partial = true
+    index.warnings.push('不同主机返回了相同的工作区标识，已跳过冲突项。')
+  }
+  const partial = index.partial
   const byPane = new Map<string, Item>()
   const bySession = new Map<string, Item>()
   const nativeRows = new Set<Item>()
@@ -444,6 +468,7 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
   const key = (...ids: string[]) => JSON.stringify([server ?? '', ...ids])
   const threadMap = new Map<string, { pane: Item; time: number; detail: string; unread?: boolean }>()
   for (const a of data.agents) {
+    if ((a.hostId || 'local') !== (work.get(a.worktreeId)?.hostId || 'local')) continue
     const rows = activity.get(a.worktreeId) ?? []
     rows.push(a)
     activity.set(a.worktreeId, rows)
@@ -455,10 +480,11 @@ function indexWorkspaces(data: Inventory, targets: Map<string, Target>, index: S
   }
   const ids = new Set([...work.keys(), ...layouts.keys(), ...activity.keys(), ...terminalSets.keys()])
   for (const id of ids) {
+    if (ambiguous.has(id)) continue
     const w = work.get(id)
     const layout = layouts.get(id)
     const floating = id === FLOATING_WORKSPACE_ID
-    const title = floating ? 'Floating' : w?.displayName || w?.repo || id.split('/').pop() || id
+    const title = floating ? 'Floating' : w?.displayName || w?.repo || workspaceLabel(id)
     // The agent has its own icon and accessible label. A branch alone (often
     // "main") cannot distinguish conversations in different repositories.
     const repo = !floating && w?.repo?.trim()
@@ -780,6 +806,26 @@ function safeAvatar(value: unknown, local: boolean) {
     return value
 }
 
+// Orca 1.4.326 qualifies Dispatches by execution host. A paired Dispatch
+// must suppress the old unqualified association even if the local ID exists.
+function workspaceLinks(bot: Bot, work: Map<string, Work>) {
+  const links = new Map<string, string>()
+  const qualified = new Set<string>()
+  for (const [key, chat] of Object.entries(bot.workspaceChatsByHost ?? {})) {
+    const cut = key.indexOf('\0')
+    if (cut < 1) continue
+    const id = key.slice(cut + 1)
+    qualified.add(id)
+    if (key.slice(0, cut) === (work.get(id)?.hostId || 'local') && typeof chat === 'string')
+      links.set(id, chat)
+  }
+  // Older hosts, and Home links with no Dispatch or origin, supply only this field.
+  for (const [id, chat] of Object.entries(bot.workspaceChats ?? {})) {
+    if (!qualified.has(id) && (work.get(id)?.hostId || 'local') === 'local') links.set(id, chat)
+  }
+  return links
+}
+
 function indexBots(data: Inventory, context: Context, memberRooms: Map<string, Item>) {
   const { server } = data
   const { index, targets, key, work, byPane, bySession, byWorkspace, homeChats, owned, chatStatus } = context
@@ -797,9 +843,12 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
   const uniqueNames = new Map<string, string | null>()
   const homes = new Map<string, string>()
   const projects = new Map<string, Set<string>>()
+  const placements = new Map<string, Map<string, string>>()
   for (const bot of data.bots) {
     uniqueNames.set(bot.name, uniqueNames.has(bot.name) ? null : bot.id)
-    const linked = Object.keys(bot.workspaceChats ?? {}).filter(id => !excludesProjectThreads(work.get(id)))
+    const links = workspaceLinks(bot, work)
+    placements.set(bot.id, links)
+    const linked = [...links.keys()].filter(id => !excludesProjectThreads(work.get(id)))
     projects.set(bot.id, new Set(linked))
   }
   for (const w of work.values()) {
@@ -834,6 +883,7 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
     const states = new Map<string, boolean>()
     const aliases = new Map<string, Item>()
     const related = projects.get(b.id)!
+    const links = placements.get(b.id)!
     for (const c of b.chats) {
       if (!c.chatId || aliases.has(c.chatId)) continue
       const group = memberRooms.get(c.chatId) ?? memberRooms.get(c.liveSessionId ?? '')
@@ -873,6 +923,7 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
         const located =
           worker.host !== 'remote' &&
           worker.worktreeId &&
+          (worker.hostId || 'local') === (work.get(worker.worktreeId)?.hostId || 'local') &&
           worker.paneKey &&
           byPane.get(key(worker.worktreeId, worker.paneKey))
         // Preserve the exact pane assignment even when we omit its duplicate
@@ -882,7 +933,7 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
           located &&
           worker.worktreeId &&
           related.has(worker.worktreeId) &&
-          b.workspaceChats?.[worker.worktreeId] === c.chatId
+          links.get(worker.worktreeId) === c.chatId
         )
           continue
         if (located) item.children!.push(located)
@@ -902,7 +953,7 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
     // actual session (including a reset alias) to this workspace's linked chat.
     for (const [session, chat] of aliases) {
       for (const child of context.childrenByParent.get(session) ?? []) {
-        const linked = b.workspaceChats?.[child.worktree]
+        const linked = links.get(child.worktree)
         if (linked && aliases.get(linked) === chat) claim(child.item, bot.key, child.worktree, false)
       }
     }
@@ -918,7 +969,7 @@ function indexBots(data: Inventory, context: Context, memberRooms: Map<string, I
       if (id === home || owned.has(id)) continue
       const shortcut = byWorkspace.get(id)
       if (!shortcut) continue
-      const owner = aliases.get(b.workspaceChats?.[id] ?? '') ?? bot
+      const owner = aliases.get(links.get(id) ?? '') ?? bot
       owner.children!.push(shortcut)
     }
     if (!b.unavailable || states.size) {

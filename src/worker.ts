@@ -3,6 +3,7 @@
 import { homedir } from 'node:os'
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
+import { platformFeatures } from './platform'
 import { sessionService } from './session-source'
 import { createBackup } from './config-backup'
 import { DISPLAY_KEY } from './panel/local-config'
@@ -14,18 +15,23 @@ import { fetchInstalledAgents } from './agents'
 import { buildTree } from './tree'
 import { createCatalogs } from './catalog/catalogs'
 import { launchAgent } from './launch'
-import { agentKey, fetchCliAgents, latestByPath, resolveAgentPaths, titleOf, workspaceSuffix, type CliAgent } from './titles'
+import { agentKeys, fetchCliAgents, latestByPath, resolveAgentPaths, titleOf, type CliAgent } from './titles'
+import { workspaceSuffix } from './paths'
 import { openNewWorktreeDialog } from './newworktree'
 import { deleteWorkspace, setWorkspaceUnread } from './worktree'
 import { readFontFace } from './pluginfont'
 import { demoConfig, demoTexts, demoTree, isDemoMode } from './demo'
 import { THREADS_KEY, REMOTE_ICONS_KEY, type AgentText, type ProjectTree } from './types'
 
-async function loadTree(orca: OrcaWorkerApi, looks: LooksCache): Promise<ProjectTree> {
+async function loadTree(orca: OrcaWorkerApi, looks: LooksCache, catalogIds: Set<string>): Promise<ProjectTree> {
   const [projects, workspaces] = await Promise.all([
     orca.host.call('project.list', {}),
     orca.host.call('workspace.list', { includeStatus: true })
   ])
+  if (platformFeatures.workspaceCatalogs) {
+    catalogIds.clear()
+    for (const row of workspaces.workspaces) catalogIds.add(row.id)
+  }
   const known = looks()
   const nodes = buildTree(projects.projects, workspaces.workspaces, homedir() || null, known ?? new Map())
   return known ? { nodes } : { nodes, looksPending: true as const }
@@ -53,10 +59,12 @@ function requireAgent(value: unknown): string {
  */
 export async function loadTitles(orca: OrcaWorkerApi, fetchAgents: () => Promise<CliAgent[] | null> = fetchCliAgents): Promise<Record<string, AgentText>> {
   const [{ workspaces }, cli] = await Promise.all([orca.host.call('workspace.list', {}), fetchAgents()])
-  const byPath = cli ? latestByPath(await resolveAgentPaths(cli)) : null
+  if (cli?.length === 0) return {}
+  const key = cli ? agentKeys() : null
+  const byPath = cli && key ? latestByPath(await resolveAgentPaths(cli, key)) : null
   const found = await Promise.all(
-    workspaces.map(async ({ id, path }) => {
-      if (byPath) return [id, byPath.get(await agentKey(path, workspaceSuffix(id)))] as const
+    workspaces.map(async ({ id, path, projectId, hostId }) => {
+      if (byPath && key) return [id, byPath.get(await key(path, workspaceSuffix(id), projectId, hostId))] as const
       const { agents } = await orca.host.call('agents.list', { workspaceId: id }).catch(() => ({ agents: [] }))
       const title = titleOf(agents)
       return [id, title ? { title } : undefined] as const
@@ -74,7 +82,14 @@ type WorkerServices = {
 
 export default function activate(orca: OrcaWorkerApi, services: WorkerServices = {}): void {
   let displayWrite: Promise<void> | undefined
+  const catalogIds = new Set<string>()
+  function catalogTarget(id: string | undefined) {
+    if (id === undefined) return undefined
+    if (!catalogIds.has(id)) throw invalidParams('Unknown catalog workspace')
+    return id
+  }
   const backup = createBackup(orca.storage)
+  orca.panels.handle('platform.get', () => platformFeatures)
   orca.panels.handle('preferences.prepare', async () => {
     try {
       if (isDemoMode()) return { restored: 0 }
@@ -125,7 +140,7 @@ export default function activate(orca: OrcaWorkerApi, services: WorkerServices =
   )
   orca.panels.handle('tree.load', () => {
     const cfg = demoConfig()
-    return cfg ? demoTree(Date.now(), cfg) : loadTree(orca, looks)
+    return cfg ? demoTree(Date.now(), cfg) : loadTree(orca, looks, catalogIds)
   })
 
   orca.panels.handle('font.face', ({ alias, index }) =>
@@ -154,13 +169,14 @@ export default function activate(orca: OrcaWorkerApi, services: WorkerServices =
     }
     return texts
   })
-  orca.panels.handle('agents.installed', () => fetchInstalledAgents())
-  orca.panels.handle('theme.get', () => readSidebarLooks())
+  orca.panels.handle('agents.installed', params => fetchInstalledAgents(catalogTarget(params?.workspaceId)))
+  orca.panels.handle('theme.get', async () => platformFeatures.sidebarTheme ? readSidebarLooks() : { light: null, dark: null })
 
   orca.panels.handle('workspace.open', async ({ workspaceId }) => {
     const id = requireId(workspaceId, 'workspaceId')
     sessions.cancelPendingPick()
-    await orca.host.call('workspace.open', { workspaceId: id })
+    const reply = await orca.host.call('workspace.open', { workspaceId: id })
+    if (reply?.opened !== true) throw new Error('Orca 未确认打开工作区。')
     return { opened: true as const }
   })
 
@@ -204,12 +220,26 @@ export default function activate(orca: OrcaWorkerApi, services: WorkerServices =
   })
 
   orca.panels.handle('worktree.new', async ({ workspaceId }) => {
-    sessions.cancelPendingPick()
-    if (workspaceId !== undefined) await orca.host.call('workspace.open', { workspaceId: requireId(workspaceId, 'workspaceId') })
-    await openNewWorktreeDialog()
+    if (!platformFeatures.workspaceDialog) throw new Error('当前平台请从 Orca 新建工作区。')
+    const current = sessions.cancelPendingPick()
+    const id = workspaceId === undefined ? null : requireId(workspaceId, 'workspaceId')
+    // Resolve the launcher and shortcut before changing the selected workspace.
+    await openNewWorktreeDialog(async () => {
+      if (!current()) return false
+      if (!id) return true
+      if (!(await orca.host.call('workspace.open', { workspaceId: id }))?.opened) return false
+      // A successful open can precede the desktop switch. Only poll reads.
+      for (const ms of [0, 80, 160, 320, 500, 800]) {
+        if (ms) await new Promise(resolve => setTimeout(resolve, ms))
+        if (!current()) return false
+        if ((await orca.host.call('workspace.readContext', {}))?.workspaceId === id) return current()
+      }
+      return false
+    })
     return { opened: true as const }
   })
 
   const catalogs = createCatalogs(orca, Date.now, services.models)
-  orca.panels.handle('models.get', ({ agent, refresh }) => catalogs.get(requireAgent(agent), refresh === true))
+  orca.panels.handle('models.get', ({ agent, refresh, workspaceId }) =>
+    catalogs.get(requireAgent(agent), refresh === true, catalogTarget(workspaceId)))
 }

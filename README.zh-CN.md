@@ -49,7 +49,11 @@ orca plugin open qbosen.workspace-explorer-dev
 
 ## 本地开发与平台支持
 
-需要 Orca 桌面版 1.4.321 或更新版本。本版的验证环境为 macOS 和 Orca 1.4.326。Windows 和 Linux 尚未验证，主题匹配和新建工作树窗口依赖 macOS 工具。插件使用受信任的本地进程和 Orca 内部接口，请先阅读[数据和权限](#数据和权限)。
+**`develop` 完整功能版。** 保留原标签、会话恢复和群话题定位，依赖 Orca 内部接口。升级 Orca 可能影响定位。安装前请阅读[数据和权限](#数据和权限)。
+
+需要 Orca 桌面版 1.4.321 或更新版本。主要支持 macOS，在 Orca 1.4.326 上做过隔离测试。Windows 和 Linux 的路径、命令查找及部分回退行为已用模拟数据验证，尚未实机验收。侧栏配色同步、新建工作区窗口和浮动对话定位仅支持 macOS。其他系统可在 Orca 中手动新建工作区或打开 Threads。Linux 上请把下文命令中的 `orca` 换成 `orca-ide`，避免启动同名的 GNOME 屏幕阅读器。
+
+Windows 用户可在 PowerShell 中运行 `Get-Command orca.exe`，确认命令指向 Orca 安装目录中 `resources\bin` 下的 CLI。若找不到，请在 Orca 中启用命令行工具，再重新打开 PowerShell。下文命令可将 `orca` 换成 `orca.exe`。在「新建标签页」中可以打开终端或选择 Agent。Windows 上，插件会按所选工作区向 Orca 查询可用的 Agent 和模型，包括在 WSL 中运行的工作区。
 
 ### 从本地目录安装 Dev 版
 
@@ -63,7 +67,7 @@ orca plugin open qbosen.workspace-explorer-dev
 
 没有已保存的配置或备份时，插件使用[默认设置](src/panel/local-config.ts)，包括紧凑行高、60/40 分栏、机器人的默认分组和空收藏。
 
-插件在 Orca 中保存偏好，并在本机的 `~/.config/workspace-explorer-dev/<配置标识>/` 下备份。配置标识取自 Orca 数据目录。主文件 `config.json` 保存收藏和目录、分组、排序、折叠状态、分栏、显示选项及上次选择的模型与推理强度。0.5.16 起，页签规则和换行布局单独保存在 `tabs/config.json`。聊天内容、搜索词、提示词、缓存、联网和辅助功能授权都不进入备份。
+插件在 Orca 中保存偏好，并在本机的 `~/.config/workspace-explorer-dev/<配置标识>/` 下备份。Windows 上的备份位于 `%USERPROFILE%\.config\workspace-explorer-dev\` 下，请使用 Windows 文件夹权限限制访问。配置标识取自 Orca 数据目录。主文件 `config.json` 保存收藏和目录、分组、排序、折叠状态、分栏、显示选项及上次选择的模型与推理强度。0.5.16 起，页签规则和换行布局单独保存在 `tabs/config.json`。聊天内容、搜索词、提示词、缓存、联网和辅助功能授权都不进入备份。
 
 两个文件各保留最多 20 份历史快照，主文件损坏时按时间从新到旧检查。启动时只补回缺失的设置，主动清空的收藏仍为空。清空前的收藏和通用设置另存为 `before-clear.json`。
 
@@ -111,7 +115,7 @@ orca plugin open qbosen.workspace-explorer-dev
 
 - 插件声明 `workspace:read`、`workspace:write`、`terminal:send`、`agent:read` 和 `storage:own`。受信任的 worker 拥有当前操作系统用户的权限，实际可访问范围大于上述列表。打开工作区、启动终端或 Agent、删除工作树等操作会作用于真实环境。
 - 插件读取本机 Orca 运行时连接信息，并通过 CLI 查询已配对主机。工作区和 Agent 清单可能附带消息预览。统一对话列表只保留显示和定位所需的元数据。只有选中 Message 详情模式时，面板才接收最近回复预览。预览只保留在内存中。
-- 项目路径、收藏标识、图标和字体等会在本机缓存。插件会读取默认配置的主题数据库、已装插件的主题和字体文件，以及工作树快捷键设置。子进程继承 worker 的环境变量。Agent 提示词通过进程参数传给 Orca 和所选 Agent，可能出现在进程检查、诊断记录或服务商历史中。请勿输入密钥。
+- 项目路径、收藏标识、图标和字体等会在本机缓存。插件从当前配置读取已安装的字体。macOS 上还会用 `sqlite3 -readonly` 在本机读取默认配置的 `profile-state.db` 和主题文件。新建工作区时，插件读取快捷键设置，通过 `orca computer hotkey --environment local` 和辅助功能打开本机 Orca 的原生窗口。从项目菜单发起时会先切换到所选项目。若快捷键失败或在 Orca 窗口中取消，插件不会自动切回原工作区。子进程继承 worker 的环境变量。Agent 提示词通过进程参数传给 Orca 和所选 Agent，可能出现在进程检查、诊断记录或服务商历史中。请勿输入密钥。
 - 机器人上传的头像由本机 Orca 提供，插件只在内存中处理，不写入独立配置备份。配对主机未提供头像时只显示首字。Orca 内置头像使用离线图片，未同步单独的换色和装扮。
 - 插件在本地绘制 Agent 字母标记，无需下载厂商图标。
 - 「加载外部项目图标」默认关闭。使用远程头像的项目会回退到字母标记，本地图标、表情和支持的上传图片仍会显示。在显示设置中开启后，可能向 GitHub 请求头像或向 Google 请求网站图标，服务方可能获知仓库所有者、站点域名及来源 IP。配对主机清单会随面板刷新自动查询。插件没有自己的遥测服务。详见[数据来源与跳转限制](docs/sessions.md)。

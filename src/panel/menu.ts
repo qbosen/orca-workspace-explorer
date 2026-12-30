@@ -48,7 +48,7 @@ export function openPopover(options: { x: number; y: number; onClose: () => void
   }
   place()
   // The settings menu changes height when a dependent switch appears.
-  const size = content.classList.contains('options') ? new ResizeObserver(place) : null
+  const size = content.matches('.options, .loading-agents') ? new ResizeObserver(place) : null
   size?.observe(frame)
 
   let flyoutFrame: HTMLElement | null = null
@@ -545,6 +545,7 @@ export type MainMenuOptions = {
 export type MainMenu = {
   element: HTMLElement
   markOpen: (agent: string | null) => void
+  setAgents: (agents: AgentEntry[] | null | 'unavailable') => void
   /** Shows the chosen project in the field; `null` means none, and the terminal, open and agent items stay off. */
   setProject: (project: { label: string; glyph: Element } | null) => void
 }
@@ -587,7 +588,7 @@ export function buildMainMenu(options: MainMenuOptions): MainMenu {
   empty.textContent = t('No agents match your search.')
   empty.hidden = true
   const segments: HTMLButtonElement[] = []
-  const rows = options.agents.map((agent) => {
+  const makeRow = (agent: AgentEntry) => {
     const row = el('div', 'launch-row')
     row.dataset.agent = agent.id
     const main = el('button', 'launch-main')
@@ -615,7 +616,8 @@ export function buildMainMenu(options: MainMenuOptions): MainMenu {
     })
     row.append(main, segment)
     return { agent, row, main, label: agent.label }
-  })
+  }
+  let rows = options.agents.map(makeRow)
   list.append(...rows.map(({ row }) => row))
   for (const target of [omnibox, iconRow]) target.addEventListener('pointerenter', () => options.onHover())
 
@@ -633,11 +635,12 @@ export function buildMainMenu(options: MainMenuOptions): MainMenu {
       (stop) => !(stop instanceof HTMLButtonElement && stop.disabled)
     )
 
-  search.addEventListener('input', () => {
+  const filterAgents = () => {
     const needle = search.value.trim().toLowerCase()
     for (const { row, label } of rows) row.hidden = needle !== '' && !label.toLowerCase().includes(needle)
     empty.hidden = visibleRows().length > 0
-  })
+  }
+  search.addEventListener('input', filterAgents)
 
   menu.addEventListener('keydown', (event) => {
     const active = document.activeElement as HTMLElement | null
@@ -690,6 +693,15 @@ export function buildMainMenu(options: MainMenuOptions): MainMenu {
 
   return {
     element: menu,
+    setAgents: agents => {
+      segments.length = 0
+      rows = Array.isArray(agents) ? agents.map(makeRow) : []
+      list.replaceChildren(...rows.map(({ row }) => row))
+      empty.textContent = agents === 'unavailable'
+        ? t('Could not load agents for this workspace. Reopen the menu to retry.')
+        : t(agents ? 'No agents match your search.' : 'Loading…')
+      filterAgents()
+    },
     markOpen: (agent) => {
       for (const { agent: entry, row } of rows) row.classList.toggle('open', entry.id === agent)
     },

@@ -2,7 +2,8 @@
 // The plugin API's `agents.list` leaves out native chats, which `orca agent list --json` includes, so the CLI is the main source.
 import { execFile } from 'node:child_process'
 import { realpath } from 'node:fs/promises'
-import { childEnv, findCommand } from './catalog/run'
+import { normalizePath, windowsDrivePath, workspaceSuffix } from './paths'
+import { childEnv, findOrcaCli } from './catalog/run'
 import type { AgentText } from './types'
 
 /** The parts of an `agents.list` row this module reads. */
@@ -17,17 +18,16 @@ export function titleOf(agents: readonly AgentRow[]): string | undefined {
   return undefined
 }
 
-/** A folder path without trailing slashes, so two spellings of one folder compare equal. */
-export function normalizePath(path: string): string {
-  return path.length > 1 ? path.replace(/\/+$/, '') : path
-}
-
 /** The folder with symlinks resolved (`/tmp` is `/private/tmp` on macOS); a folder that is gone keeps its normalized spelling. */
 async function realPath(path: string): Promise<string> {
+  // UNC and WSL lookups may contact another machine or wake a distro. The
+  // original drive/UNC spelling (including case) is enough to compare these.
+  const normalized = normalizePath(path)
+  if (windowsDrivePath(normalized) || normalized.startsWith('//') || process.platform === 'win32') return normalized
   try {
-    return await realpath(path)
+    return normalizePath(await realpath(path))
   } catch {
-    return normalizePath(path)
+    return normalized
   }
 }
 
@@ -39,7 +39,7 @@ function oneLine(message: string): string {
 }
 
 /** One agent as the CLI lists it: the workspace folder it works in, what it says, and when it last changed. */
-export type CliAgent = AgentText & { path: string; updatedAt: number; kind?: string }
+export type CliAgent = AgentText & { projectId?: string; hostId?: string; path: string; updatedAt: number; kind?: string }
 
 /**
  * The agents of `orca agent list --json` that have a title, a reply, or are native chats (counted in tooltips).
@@ -62,6 +62,8 @@ export function parseCliAgents(stdout: string): CliAgent[] {
     const message = typeof row.lastAssistantMessage === 'string' ? oneLine(row.lastAssistantMessage) : ''
     if (cut < 0 || (!title && !message && kind !== 'chat')) continue
     agents.push({
+      projectId: id.slice(0, cut),
+      ...(typeof row.hostId === 'string' && row.hostId ? { hostId: row.hostId } : {}),
       path: normalizePath(id.slice(cut + 2)),
       ...(kind ? { kind } : {}),
       ...(title ? { title } : {}),
@@ -72,33 +74,30 @@ export function parseCliAgents(stdout: string): CliAgent[] {
   return agents
 }
 
-const FOLDER_WORKSPACE_SUFFIX = /::workspace:[^:]+$/
-
 /**
  * A folder workspace's key: its folder (symlinks resolved) plus the `::workspace:<uuid>` its ids carry. Several
  * workspaces can sit on one folder, and only that suffix tells them apart; a plain worktree has none.
  */
-export async function agentKey(path: string, suffix = ''): Promise<string> {
-  return `${await realPath(path)}${suffix}`
+export function agentKeys() {
+  const paths = new Map<string, Promise<string>>()
+  return async (path: string, suffix: string, projectId?: string | null, hostId?: string | null) => {
+    if (hostId && hostId !== 'local') return JSON.stringify([hostId, projectId || '', normalizePath(path), suffix])
+    let resolved = paths.get(path)
+    if (!resolved) {
+      resolved = realPath(path)
+      paths.set(path, resolved)
+    }
+    return JSON.stringify([hostId || 'local', projectId || '', await resolved, suffix])
+  }
 }
 
-/** The suffix `::workspace:<uuid>` at the end of an Orca id or CLI path, or ''. */
-export function workspaceSuffix(id: string): string {
-  return FOLDER_WORKSPACE_SUFFIX.exec(id)?.[0] ?? ''
-}
-
-/** The agents with their keys resolved (see `agentKey`); each distinct path is resolved once. */
-export async function resolveAgentPaths(agents: readonly CliAgent[]): Promise<CliAgent[]> {
-  const paths = [...new Set(agents.map((agent) => agent.path))]
-  const resolved = new Map(
-    await Promise.all(
-      paths.map(async (path) => {
-        const suffix = workspaceSuffix(path)
-        return [path, await agentKey(path.slice(0, path.length - suffix.length), suffix)] as const
-      })
-    )
-  )
-  return agents.map((agent) => ({ ...agent, path: resolved.get(agent.path) ?? agent.path }))
+/** The agents with their keys resolved (see `agentKeys`); each distinct path is resolved once. */
+export async function resolveAgentPaths(agents: readonly CliAgent[], key: ReturnType<typeof agentKeys>): Promise<CliAgent[]> {
+  return Promise.all(agents.map(async agent => {
+    const suffix = workspaceSuffix(agent.path)
+    const path = await key(agent.path.slice(0, agent.path.length - suffix.length), suffix, agent.projectId, agent.hostId)
+    return { ...agent, path }
+  }))
 }
 
 /** Per folder path, the title of the newest agent that has one, the reply and timestamp of the newest that has one, and the native chat count. */
@@ -126,16 +125,15 @@ export function latestByPath(agents: readonly CliAgent[]): Map<string, AgentText
   )
 }
 
-const APP_CLI = '/Applications/Orca.app/Contents/Resources/bin/orca'
 const TIMEOUT_MS = 15_000
 const MAX_BUFFER = 64 * 1024 * 1024
 
 /** The agents with a title or reply the CLI knows; null when the CLI is missing or fails, so the caller can fall back. */
 export function fetchCliAgents(): Promise<CliAgent[] | null> {
-  const cli = findCommand(['orca'], [APP_CLI])
+  const cli = findOrcaCli()
   if (!cli) return Promise.resolve(null)
   return new Promise((resolve) => {
-    execFile(cli, ['agent', 'list', '--json'], { timeout: TIMEOUT_MS, maxBuffer: MAX_BUFFER, env: childEnv() }, (error, stdout) => {
+    execFile(cli, ['agent', 'list', '--json'], { timeout: TIMEOUT_MS, maxBuffer: MAX_BUFFER, env: childEnv(), windowsHide: true }, (error, stdout) => {
       resolve(error ? null : parseCliAgents(stdout))
     })
   })

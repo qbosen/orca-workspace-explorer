@@ -5,13 +5,12 @@ import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { childEnv, findCommand } from './catalog/run'
+import { childEnv, findOrcaCli } from './catalog/run'
 
 const TIMEOUT_MS = 20_000
-const APP_CLI = '/Applications/Orca.app/Contents/Resources/bin/orca'
 const ORCA_BUNDLE_ID = 'com.stablyai.orca'
 const KEYBINDINGS = join(homedir(), '.orca', 'keybindings.json')
-// The plugin is macOS-only (the CLI path above, `orca computer`), so the platform section is fixed.
+// The native dialog shortcut is only available on macOS.
 const PLATFORM = 'darwin'
 const ACTION = 'workspace.create'
 const DEFAULT_CHORD = 'CmdOrCtrl+N'
@@ -59,39 +58,39 @@ export function createChord(document: unknown, platform: string): string | null 
 }
 
 export function newWorktreeArgs(chord: string): string[] {
-  return ['computer', 'hotkey', '--app', ORCA_BUNDLE_ID, '--key', chord, '--no-screenshot', '--json']
+  return ['computer', 'hotkey', '--app', ORCA_BUNDLE_ID, '--environment', 'local', '--key', chord, '--no-screenshot', '--json']
 }
 
 async function readChord(): Promise<string | null> {
   let text: string
   try {
     text = await readFile(KEYBINDINGS, 'utf8')
-  } catch {
-    return DEFAULT_CHORD // no file: Orca's defaults
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ENOENT') return DEFAULT_CHORD
+    return null
   }
   try {
-    return createChord(JSON.parse(text), PLATFORM)
+    const bindings: unknown = JSON.parse(text)
+    return isRecord(bindings) ? createChord(bindings, PLATFORM) : null
   } catch {
-    return DEFAULT_CHORD // a broken file: Orca falls back to its defaults too (assumed)
+    return null
   }
 }
 
-export async function openNewWorktreeDialog(): Promise<void> {
-  const cli = findCommand(['orca'], [APP_CLI])
-  if (!cli) throw new Error('the orca command was not found')
+export async function openNewWorktreeDialog(ready: () => Promise<boolean>): Promise<void> {
+  const cli = findOrcaCli()
+  if (!cli) throw new Error('Orca CLI 不可用')
   const chord = await readChord()
-  if (!chord) throw new Error('"Create worktree" has no shortcut in Orca, or one the plugin cannot press')
+  if (!chord) throw new Error('无法确认新建工作区的快捷键，请在 Orca 中手动打开。')
+  if (!(await ready())) throw new Error('未确认目标工作区，未发送快捷键。')
   return new Promise((resolve, reject) => {
-    execFile(cli, newWorktreeArgs(chord), { timeout: TIMEOUT_MS, env: childEnv() }, (error, stdout, stderr) => {
-      let message = error ? (stderr || error.message).trim().slice(-300) : ''
+    execFile(cli, newWorktreeArgs(chord), { timeout: TIMEOUT_MS, env: childEnv(), windowsHide: true }, (error, stdout) => {
       try {
-        const reply = JSON.parse(stdout) as { ok?: unknown; error?: { message?: unknown } }
-        if (reply.ok === false) message = typeof reply.error?.message === 'string' ? reply.error.message : 'the shortcut was refused'
+        if (!error && JSON.parse(stdout)?.ok === true) return resolve()
       } catch {
-        // Output that is not JSON counts as success when the process exited cleanly.
+        // Never forward command output or retry a possibly delivered shortcut.
       }
-      if (message) reject(new Error(message))
-      else resolve()
+      reject(new Error('Orca 未确认快捷键，请检查新建工作区窗口和辅助功能权限。'))
     })
   })
 }

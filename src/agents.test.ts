@@ -40,6 +40,9 @@ test('normalizes ids, deduplicates, drops invalid entries, and falls back to id 
 
 test('returns null for invalid JSON, ok: false, or missing agents array', () => {
   assert.equal(parseInstalledAgents('not json'), null)
+  assert.equal(parseInstalledAgents('null'), null)
+  assert.equal(parseInstalledAgents('{"result":{"agents":[]}}'), null)
+  assert.deepEqual(parseInstalledAgents('{"ok":true,"result":{"agents":[]}}'), [])
   assert.equal(parseInstalledAgents(JSON.stringify({ ok: false, error: { message: 'boom' } })), null)
   assert.equal(parseInstalledAgents(JSON.stringify({ ok: true, result: {} })), null)
 })

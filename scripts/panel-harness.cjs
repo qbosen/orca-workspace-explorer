@@ -72,6 +72,7 @@ async function mountPanel(browser, input, width = 360) {
     'node:child_process': {
       execFile(file, args, opts, done) {
         assert.equal(file, 'test-cli')
+        if (fixture.platform === 'win32') assert.equal(opts.windowsHide, true)
         assert.equal(args.at(-1), '--json')
         Promise.resolve()
           .then(() => fixture.cli([...args.slice(0, -1)]))
@@ -90,12 +91,11 @@ async function mountPanel(browser, input, width = 360) {
           save: async () => ({ saved: true })
         }))
     },
-    './catalog/run': { childEnv: () => ({}) },
+    './catalog/run': { childEnv: () => ({}), findOrcaCli: () => 'test-cli' },
     './orca-connection': {
       callOrca: async (method, params) => structuredClone(await fixture.rpc(method, structuredClone(params)))
     },
     './worktree': {
-      findOrcaCli: () => 'test-cli',
       setWorkspaceUnread: (id, unread) => fixture.effect('unread', id, unread),
       deleteWorkspace: (id, force) => fixture.effect('delete', id, force)
     },
@@ -103,11 +103,22 @@ async function mountPanel(browser, input, width = 360) {
     './appearance': { createLooksCache: () => () => fixture.looks ?? new Map() },
     './apptheme': { readSidebarLooks: fixture.sidebar ?? (() => ({ dark: null, light: null })) },
     './demo': { demoConfig: () => null, isDemoMode: () => false },
-    './newworktree': { openNewWorktreeDialog: () => fixture.effect('dialog') },
+    './newworktree': { openNewWorktreeDialog: async ready => {
+      if (!await ready()) throw Error('未确认目标工作区，未发送快捷键。')
+      return fixture.effect('dialog')
+    } },
     './launch': { launchAgent: (args) => fixture.effect('launch', structuredClone(args)) },
     './pluginfont': { readFontFace: () => null },
     './titles': { fetchCliAgents: async () => null, titleOf: (agents) => agents[0]?.title },
     './catalog/catalogs': { createCatalogs: () => ({ get: (agent) => fixture.models(agent) }) }
+  }
+  if (fixture.catalogCli) {
+    // Exercise the real selector, argument builder and catalog cache. execFile
+    // still terminates in the synthetic CLI above.
+    delete imports['./agents']
+    delete imports['./catalog/catalogs']
+    delete imports['./worktree']
+    imports['./run'] = imports['./catalog/run']
   }
   const code = await esbuild.build({
     absWorkingDir: source,
@@ -136,7 +147,7 @@ async function mountPanel(browser, input, width = 360) {
       Buffer,
       setTimeout,
       clearTimeout,
-      process: { env: {}, platform: 'darwin' },
+      process: { env: {}, platform: fixture.platform ?? 'darwin' },
       require: (name) => imports[name] ?? unexpected(name)
     },
     { filename: 'worker.bundle.cjs' }

@@ -118,6 +118,7 @@ function fixture() {
     if (method === 'workspace.readContext') return { workspaceId: ui.workspace }
     if (method === 'workspace.open') {
       record('open', p.workspaceId)
+      if (controls.refuse === 'open-result') return { opened: false }
       ui.workspace = p.workspaceId
       return { opened: true }
     }
@@ -361,6 +362,12 @@ async function refusalTests(browser) {
     failures.push('rejected workspace marked current')
   assert.equal(ui.workspace, docs)
   assert.deepEqual(actions.splice(0), [['open', linked]])
+  controls.refuse = 'open-result'
+  await invoke('workspace.open', () => treeRow(linked).locator('.label').click())
+  await needsFeedback('negative workspace reply treated as success', 'Orca 未确认打开工作区')
+  assert.ok(await treeRow(docs).evaluate(el => el.classList.contains('current')))
+  assert.equal(ui.workspace, docs)
+  assert.deepEqual(actions.splice(0), [['open', linked]])
   controls.refuse = 'focus-result'
   await treeRow(linked).click({ button: 'right' })
   await page.getByRole('menuitem', { name: '新建标签页' }).click()
@@ -415,6 +422,116 @@ async function refusalTests(browser) {
   console.log('Refusals and stale destinations passed')
 }
 
+async function platformFallbacks(browser) {
+  for (const platform of ['win32', 'linux']) {
+    const f = fixture()
+    f.platform = platform
+    const folder = platform === 'win32' ? 'D:\\项目 Files\\Demo' : '/work/Demo'
+    const rawId = 'docs::' + folder + '::workspace:extra'
+    f.catalogCli = platform === 'win32'
+    let failOnce = f.catalogCli
+    const catalogs = []
+    f.inventory.projects[1].path = folder
+    Object.assign(f.inventory.workspaces[2], { id: rawId, path: folder })
+    f.inventory.snapshots.push(frame('global-floating-terminal', [chat('target', 'Destination')]))
+    f.inventory.agents.push({
+      kind: 'chat', worktreeId: 'global-floating-terminal', orcaSessionId: 'no-tab', title: 'Floating without tab'
+    })
+    const cached = { light: { background: '#123456', accent: '#ffffff' }, dark: null }
+    f.settings = { 'nativeThreads:v1': platform === 'win32', 'sidebar:v1': cached }
+    let reads = 0
+    f.sidebar = () => { reads++; return cached }
+    const cli = f.cli
+    f.cli = args => {
+      if (args[0] === 'agent' && ['installed', 'models'].includes(args[1])) {
+        catalogs.push(args)
+        if (args[1] === 'installed' && failOnce) {
+          failOnce = false
+          throw new Error('Workspace temporarily unavailable')
+        }
+        if (args[1] === 'installed') return { agents: [{ id: 'pi', name: 'Pi' }] }
+        const model = args.at(-1) === linked ? 'WSL' : 'Synthetic'
+        return { models: [{ id: 'test-model', label: model, efforts: [{ value: 'low' }] }] }
+      }
+      if (args[0] === 'computer') f.actions.push(args)
+      return cli(args)
+    }
+    const { page, invoke, emit, calls, responses, row, open, button, store, close } = await mountPanel(browser, f, 340)
+    await emit('theme', {})
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--panel-bg')), '')
+    assert.equal(calls.some(([name]) => name === 'theme.get'), false)
+    assert.deepEqual(store['sidebar:v1'], cached)
+    const tree = page.getByRole('tree', { name: '项目', exact: true })
+    const main = tree.locator('.row[data-key="ws:' + primary + '"]')
+    const menu = name => page.getByRole('menuitem', { name, exact: true })
+    for (const show of [() => main.click({ button: 'right' }), () => button('新建…').click()]) {
+      await show()
+      await menu('新建标签页').waitFor()
+      assert.equal(await menu('新建工作区').count(), 0)
+      await page.keyboard.press('Escape')
+    }
+    await button('对话设置').click()
+    assert.equal(await page.getByRole('switch', { name: '浮动对话定位' }).count(), 0)
+    await page.keyboard.press('Escape')
+    await open(row('Destination').locator('.session-item'))
+    assert.match(await page.locator('.footer-text').innerText(), /Orca 原生 Threads/)
+    assert.equal(responses.get('sessions.open').askThreads, undefined)
+    await open(row('Floating without tab').locator('.session-item'))
+    assert.match(responses.get('sessions.open').notice, /Orca 原生 Threads/)
+    assert.equal(store['nativeThreads:v1'], f.settings['nativeThreads:v1'])
+    // Direct requests must still fail closed, even with stale consent and forged capabilities.
+    await assert.rejects(() => page.evaluate(workspaceId =>
+      request('worktree.new', { workspaceId, workspaceDialog: true }), primary), /请从 Orca 新建工作区/)
+    assert.deepEqual(await page.evaluate(() => request('theme.get')), { light: null, dark: null })
+    assert.equal(reads, 0)
+    assert.deepEqual(f.actions, [], platform + ' changed the project or used Accessibility')
+    assert.equal(f.ui.workspace, docs)
+    const newTab = async () => {
+      await tree.getByText('Guides', { exact: true }).first().click({ button: 'right' })
+      await menu('新建标签页').click()
+    }
+    await newTab()
+    if (platform === 'win32') {
+      await page.getByText('无法获取此工作区的 Agent。请重新打开菜单重试。', { exact: true }).waitFor()
+      assert.equal(await page.locator('.launch-row').count(), 0)
+    }
+    await invoke('terminal.launch', () => button('终端').click())
+    await newTab()
+    await button('设置 Pi').click()
+    await page.getByRole('option', { name: 'Synthetic', exact: true }).click()
+    assert.match(await button('启动终端').innerText(), /Ctrl/)
+    await invoke('agent.launch', () => page.getByRole('textbox', { name: '提示词' }).press('Control+Enter'))
+    assert.deepEqual(f.actions.splice(0), [
+      ['create', rawId], ['focus', 'new-terminal'],
+      ['launch', { agent: 'pi', workspaceId: rawId, model: 'test-model', effort: 'low', surface: 'terminal', prompt: '' }]
+    ])
+    if (platform === 'win32') {
+      await tree.locator('.row[data-key="ws:' + linked + '"]').click({ button: 'right' })
+      await menu('新建标签页').click()
+      await button('设置 Pi').click()
+      await page.getByRole('option', { name: 'WSL', exact: true }).waitFor()
+      assert.equal(await page.getByRole('option', { name: 'Synthetic', exact: true }).count(), 0)
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      await assert.rejects(() => page.evaluate(() => request('models.get', { agent: 'pi', workspaceId: 'unknown' })))
+      assert.deepEqual(catalogs, [
+        ['agent', 'installed', '--worktree', 'id:' + rawId],
+        ['agent', 'installed', '--worktree', 'id:' + rawId],
+        ['agent', 'models', '--agent', 'pi', '--worktree', 'id:' + rawId],
+        ['agent', 'installed', '--worktree', linked],
+        ['agent', 'models', '--agent', 'pi', '--worktree', linked]
+      ])
+      assert.equal(store['models-v3:pi'], undefined)
+    }
+    await open(row('Linked chat').locator('.session-item'))
+    assert.equal(f.ui.workspace, linked)
+    assert.equal(f.ui.tab, 'tab-second')
+    assert.equal(calls.filter(([name]) => name === 'platform.get').length, 1)
+    await close()
+  }
+  console.log('Windows and Linux simulated workers skip macOS theme and shortcut actions')
+}
+
 async function controlsTest(browser) {
   const f = fixture()
   const { page, invoke, button, close, emit, store } = await mountPanel(browser, f, 340)
@@ -460,6 +577,9 @@ async function controlsTest(browser) {
   await page.waitForFunction(() => done['worktree.new'] === 1)
   check(['open', primary], ['dialog'])
   await button('新建…').click()
+  await invoke('worktree.new', () => menu('新建工作区').click())
+  check(['dialog'])
+  await button('新建…').click()
   await menu('新建标签页').click()
   await page.getByRole('menuitem', { name: '项目 · Guides' }).click()
   await page.getByRole('textbox', { name: '搜索项目' }).fill('App')
@@ -474,6 +594,7 @@ async function controlsTest(browser) {
   await button('设置 Pi').click()
   await page.getByRole('option', { name: 'Synthetic', exact: true }).click()
   await radio('高').click()
+  assert.match(await button('启动终端').innerText(), /⌘/)
   await page.getByRole('textbox', { name: '提示词' }).fill('fixture input')
   await invoke('agent.launch', () => button('启动对话').click())
   check([
@@ -933,6 +1054,36 @@ async function navigationRaces(browser) {
   await p.page.waitForFunction(() => done['sessions.open'] === 2)
   assert.ok(!delayed.actions.some(([name]) => name === 'tab'))
   await p.close()
+}
+
+async function floatingRevocation(browser) {
+  const f = fixture()
+  f.settings = { 'nativeThreads:v1': true }
+  f.inventory.snapshots.push(frame('global-floating-terminal', [chat('target', 'Destination')]))
+  const started = Promise.withResolvers()
+  const held = Promise.withResolvers()
+  const fallback = f.cli
+  const commands = []
+  f.cli = async args => {
+    if (args[0] !== 'computer') return fallback(args)
+    commands.push(args[1])
+    started.resolve()
+    await held.promise
+    return { app: { bundleId: 'com.stablyai.orca', pid: 123 }, windows: [{ id: 88, isMinimized: false, isOffscreen: false }] }
+  }
+  const p = await mountPanel(browser, f)
+  await p.row('Destination').locator('.session-item').click()
+  await started.promise
+  await p.button('对话设置').click()
+  await p.page.getByRole('switch', { name: '浮动对话定位' }).click()
+  await p.page.waitForFunction(() => settings['nativeThreads:v1'] === false)
+  assert.equal(p.store['nativeThreads:v1'], false)
+  held.resolve()
+  await p.page.waitForFunction(() => done['sessions.open'] === 1)
+  assert.deepEqual(commands, ['list-windows'])
+  assert.equal(p.responses.get('sessions.open').opened, false)
+  await p.close()
+  console.log('Revoking Floating during a window lookup stopped further reads and clicks')
 }
 
 async function floatingDoubleClick(browser) {
@@ -2087,8 +2238,10 @@ withBrowser(async (browser) => {
   await viewOptionsTest(browser)
   await refreshRaces(browser)
   await floatingDoubleClick(browser)
+  await floatingRevocation(browser)
   await refreshTests(browser)
   await controlsTest(browser)
+  await platformFallbacks(browser)
   await refusalTests(browser)
   await run(browser)
 }).catch((e) => {

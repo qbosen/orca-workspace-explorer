@@ -49,9 +49,15 @@ The source files stay untouched. There is no background sync. Community 0.5.17 c
 
 ## Local development and platform support
 
-Use Orca Desktop 1.4.321 or later. This release was tested on macOS with Orca 1.4.326. Windows and Linux have not been validated. Theme matching and workspace creation use macOS-specific tools. The plugin depends on internal APIs that can change between versions.
+**Full development build (`develop`).** This checkout uses internal Orca interfaces to select existing tabs, restore chats and open group topics. Updates to Orca may change that behavior.
+
+Requires Orca Desktop 1.4.321 or later. macOS is the primary platform. Isolated tests ran on macOS with Orca 1.4.326. Windows and Linux have simulated coverage for paths, CLI lookup and selected fallbacks. Both still need desktop testing. Sidebar color matching, the native workspace dialog and Floating chat navigation require macOS. On other platforms, use Orca directly to create a workspace or open Threads. In the commands below, use `orca-ide` on Linux. The `orca` command may start the GNOME screen reader.
+
+On Windows, run the commands in PowerShell with `orca.exe`. Check `Get-Command orca.exe` to verify that it resolves to the CLI in Orca’s `resources\bin` directory. If PowerShell cannot find it, enable the CLI in Orca and reopen PowerShell. Use **New tab** to open a terminal or choose an agent. The Windows menu asks Orca which agents and models run in the selected workspace, including WSL.
 
 **Review the [security notes](SECURITY.md) before approving the plugin.** Its trusted worker runs with your OS account's access. It uses the Orca CLI, the local runtime connection and configured paired hosts. Workspace actions can change or delete real worktrees. Agent prompts pass through process arguments. Keep secrets out of them. Agent initials are drawn locally. External project icon requests are separate and disabled by default.
+
+On macOS the worker reads sidebar colors locally from the default profile’s `profile-state.db` using `sqlite3 -readonly`. **Create new workspace** uses macOS Accessibility through `orca computer hotkey --environment local` to open Orca’s native dialog. The project menu switches to that project first. Canceling in Orca or a failed shortcut can leave that project selected.
 
 ### Install Dev from a folder
 
@@ -65,7 +71,7 @@ Open **Display options → Language** at the top right and select **中文** or 
 
 Workspace Explorer uses Orca's own store for normal operation. With no saved settings or backup it starts with compact rows, a 60/40 split, native bot groups and empty favorites.
 
-The worker saves shared preferences under `~/.config/workspace-explorer-dev/<profile>/config.json`. Version 0.5.16 keeps tab rules and row breaks in `tabs/config.json` within that directory. Each file has up to 20 historical snapshots. Clearing all favorites preserves the previous shared settings in `before-clear.json`. Startup fills missing keys only. An intentionally empty list stays empty.
+The worker saves shared preferences under `~/.config/workspace-explorer-dev/<profile>/config.json`. On Windows, look under `%USERPROFILE%\.config\workspace-explorer-dev\`. Keep this folder private using Windows access controls. Version 0.5.16 keeps tab rules and row breaks in `tabs/config.json` within that directory. Each file has up to 20 historical snapshots. Clearing all favorites preserves the previous shared settings in `before-clear.json`. Startup fills missing keys only. An intentionally empty list stays empty.
 
 Before migrating from an older folder install, check the key and `source.reference` with `orca plugin list --json`. Updating `local.workspace-explorer` cannot migrate its Orca store to the new Dev key. Keep the old installation and backups, disable its panel, install Dev separately and check favorites and tabs after import. If you used the experimental `~/.config/workspace-explorer-local/` directory, keep its snapshots. Dev does not read that directory automatically.
 

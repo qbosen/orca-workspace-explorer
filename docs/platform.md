@@ -5,7 +5,7 @@ This file records historical upstream platform observations and the current Work
 ## Limits that shaped the design
 
 - No API for the left project list (row, `+`, `...` menu) and no modal windows. `sidebarCards` is reserved. A plugin draws only inside its own panel.
-- Orca's own "Create worktree" window has no host method (only `workspace.create`, no UI; sources read 2026-11-17). The header `+` menu item "Create new workspace" opens it by sending the `workspace.create` shortcut with `orca computer hotkey --app com.stablyai.orca --key <chord>` (`src/newworktree.ts`). Fragile: needs the Accessibility permission.
+- Orca's own "Create worktree" window has no host method (only `workspace.create`, no UI; sources read 2026-11-17). The header `+` menu item "Create new workspace" opens it by sending the `workspace.create` shortcut with `orca computer hotkey --app com.stablyai.orca --environment local --key <chord> --no-screenshot` (`src/newworktree.ts`). Fragile: needs the Accessibility permission.
   - The default is `Mod+N` (`window-shortcut-policy.js`). The chord comes from `~/.orca/keybindings.json`: `platforms.darwin` beats `keybindings`, values are string arrays, `[]` means unbound (format read from Orca's `parser.js`, 2026-11-17).
   - Checked 2026-11-17: from a shell with `CmdOrCtrl+N` the window opened with Orca in the background; on the live panel (by the user) `+` works with a rebound shortcut.
   - Punctuation: the CLI takes `CmdOrCtrl+,` and refuses `CmdOrCtrl+Comma` (`unsupported key`), so `KEYS` sends characters (checked 2026-11-17 for `,` only; the other characters in `KEYS` are not checked).
@@ -47,8 +47,11 @@ Workspace Explorer requires Orca 1.4.321. See [SECURITY.md](../SECURITY.md) for 
 
 ## Machine environment
 
-- A GUI-started Orca has a thin `PATH` and does not read `~/.zshenv`. `src/catalog/run.ts` also searches `~/.local/bin`, `~/.opencode/bin`, `/opt/homebrew/bin` and the like. OpenCode's wrapper `opencode-jb` goes before `opencode`.
-- Verify the target version with `orca --version`. A local source checkout may differ from the installed app.
+- The worker resolves `ORCA_CLI_COMMAND` first. A missing explicit path stops the request. On macOS a bare `orca` can fall back to the bundled app. On Unix an explicit `orca-dev` stays on the development launcher. Without a configured launcher, macOS checks the bundled app first. Windows looks for `orca.exe` on its semicolon-separated Path. Linux searches for `orca-ide` because `orca` can be the GNOME screen reader. See [Orca’s worker environment](https://github.com/stablyai/orca/blob/v1.4.326/docs/reference/plugin-authoring.md#L226-L234).
+- [Path matching](../src/paths.ts) normalizes Windows separators and drive letters for grouping and title lookup. Workspace IDs and folder suffixes stay intact. The worker locates installed fonts under the current profile. Sidebar database reads and the native workspace shortcut run only on macOS.
+- The panel requests `platform.get` once at startup, alongside settings recovery. Only the worker decides which native integrations to expose and rechecks availability before executing them. On Windows and Linux the panel skips cached macOS sidebar colors, the workspace dialog and the Accessibility toggle. Orca 1.4.326’s `appearance.read` supplies only a revision. `workspace.create` and `worktree create` directly create a workspace. `floatingWorkspace.maximize` does not address an individual chat. None is a substitute for those native controls.
+- On Windows, launcher and profile paths must include a drive letter. Project paths can still be UNC shares. The worker checks the pipe against [Orca’s naming rule](https://github.com/stablyai/orca/blob/v1.4.326/src/main/runtime/rpc/server/runtime-rpc-socket-metadata.ts#L58-L70) and [published runtime identity](https://github.com/stablyai/orca/blob/v1.4.326/src/main/runtime/rpc/server/runtime-metadata-publication.ts#L33-L38). A mismatch stops the internal request. The project tree and SDK terminal commands remain independent.
+- The isolated tests simulate Windows and Linux. Verify the installed CLI, workspace selection, active pane and backup permissions on each desktop before claiming support.
 - Plugins get only 5 events (`PLUGIN_EVENT_NAMES`, same on 1.4.261; not rechecked on 1.4.263): no event for project add, rename, icon or colour. Orca's own `repos:changed` goes to its window only (checked 2026-11-17).
 
 ## Community listing

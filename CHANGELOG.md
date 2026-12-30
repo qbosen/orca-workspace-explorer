@@ -4,9 +4,17 @@
 
 - Use the separate `workspace-explorer-dev` plugin and panel IDs and a dedicated backup directory. Preview and import community settings from Display options.
 
+- Fix Windows folder grouping and main checkout selection when paths use different separators. Use Orca’s configured launcher and look for `orca.exe` on Windows or `orca-ide` on Linux. Desktop testing on these systems is pending.
+
+- Hide macOS-only controls on Windows and Linux. Check Windows runtime pipe names and scope Windows agent and model lookups to the selected workspace.
+- Separate host-specific Bot placements and agent titles. Supplement missing Floating and hidden chat rows without a second full inventory on every refresh.
+
 ### 简体中文
 
 - Dev 版使用独立的插件和面板标识 `workspace-explorer-dev`，单独保存备份。可从显示设置预览并导入社区版设置。
+- 修复 Windows 路径分隔符不一致时的文件夹分组和主工作树识别。优先使用 Orca 指定的命令，未指定时在 Windows 查找 `orca.exe`，在 Linux 查找 `orca-ide`。两种系统均待实机验证。
+- Windows 和 Linux 隐藏仅限 macOS 的入口。Windows 上校验本机运行时管道，按所选工作区查询 Agent 和模型。
+- 按主机区分 Bot 归属和 Agent 标题，低频补查缺失的浮动对话及隐藏工作区对话。
 
 ## 0.5.16 · 2026-12-29
 

@@ -25,6 +25,9 @@ declare module 'node:fs/promises' {
   export function rm(path: string, options?: { recursive?: boolean; force?: boolean }): Promise<void>
 }
 declare module 'node:path' {
+  export const posix: { delimiter: string; join(...parts: string[]): string; isAbsolute(path: string): boolean }
+  export const win32: typeof posix
+  export function isAbsolute(path: string): boolean
   export function basename(path: string): string
   export function relative(from: string, to: string): string
   export function dirname(path: string): string
@@ -48,7 +51,7 @@ declare module 'node:child_process' {
   export function execFile(
     file: string,
     args: readonly string[],
-    options: { timeout?: number; maxBuffer?: number; env?: Record<string, string | undefined>; cwd?: string },
+    options: { timeout?: number; maxBuffer?: number; env?: Record<string, string | undefined>; cwd?: string; windowsHide?: boolean },
     callback: (error: (Error & { code?: number | string }) | null, stdout: string, stderr: string) => void
   ): ChildProcess
 }

@@ -2,12 +2,13 @@ import { execFile } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { callOrca, type OrcaCall } from './orca-connection'
 import { createAvatarReader } from './avatars'
-import { locateFloatingThread } from './floating-thread'
-import { childEnv } from './catalog/run'
-import { findOrcaCli } from './worktree'
+import { openFloatingThread } from './floating-thread'
+import { platformFeatures } from './platform'
+import { childEnv, findOrcaCli } from './catalog/run'
 import {
   buildIndex,
   FLOATING_WORKSPACE_ID,
+  paneSessionId,
   type Agent,
   type Bot,
   type BotFolder,
@@ -41,12 +42,12 @@ type Summary = {
 type Cli = (args: string[]) => Promise<unknown>
 const run: Cli = (args) =>
   new Promise((resolve, reject) => {
-    const cli = process.env.ORCA_CLI_COMMAND || findOrcaCli()
+    const cli = findOrcaCli()
     if (!cli) return reject(new Error('Orca CLI 不可用'))
     execFile(
       cli,
       [...args, '--json'],
-      { timeout: 8000, env: childEnv(), maxBuffer: 32 * 1024 * 1024 },
+      { timeout: 8000, env: childEnv(), windowsHide: true, maxBuffer: 32 * 1024 * 1024 },
       (error, stdout) => {
         if (!error) {
           try {
@@ -101,7 +102,7 @@ async function loadBot(bot: Roster, rpc: OrcaCall, cli: Cli, warn: (issue: strin
   const detail = async () => {
     if (server) return null
     try {
-      const tree = (await rpc('bots.chatTree', params)) as { chats: Chat[]; workspaceChats?: Record<string, string> }
+      const tree = (await rpc('bots.chatTree', params)) as Pick<Bot, 'chats' | 'workspaceChats' | 'workspaceChatsByHost'>
       if (Array.isArray(tree.chats)) return tree
     } catch {
       /* The CLI list below is also available on older versions. */
@@ -140,10 +141,53 @@ async function loadBot(bot: Roster, rpc: OrcaCall, cli: Cli, warn: (issue: strin
     }
     warn(bot.name + ' 的任务未全部返回')
   })
-  return { ...bot, server, chats: [...chats.values()], workspaceChats: tree?.workspaceChats, unavailable }
+  return {
+    ...bot, server, chats: [...chats.values()], workspaceChats: tree?.workspaceChats,
+    workspaceChatsByHost: tree?.workspaceChatsByHost, unavailable
+  }
 }
 
-export async function localInventory(rpc: OrcaCall = callOrca): Promise<Inventory> {
+// Agent inventory includes Floating and hidden workspaces omitted by ordinary
+// worktree.ps. Keep only missing local chat metadata, never prompts or replies.
+// Reuse the panel's existing refresh cycle. No extra timer or per-workspace queries.
+export function createAgentSupplement(now = Date.now) {
+  let next = 0
+  let rows: Agent[] = []
+  let incomplete = false
+  return async (rpc: OrcaCall, work: Work[], snapshots: Tabs[], warn: () => void) => {
+    const due = now() >= next
+    if (!due && !rows.length) {
+      if (incomplete) warn()
+      return []
+    }
+    const listed = new Set(work.map(w => w.worktreeId))
+    const known = new Map(snapshots.filter(f => !listed.has(f.worktree)).map(frame =>
+      [frame.worktree, new Set(frame.tabs.map(t => t.sessionId).filter(Boolean))]))
+    const missing = (a: Agent) => {
+      const tabs = known.get(a.worktreeId)
+      const current = a.paneKey && paneSessionId(a.paneKey)
+      return !!a.orcaSessionId && !listed.has(a.worktreeId) && (a.worktreeId === FLOATING_WORKSPACE_ID || tabs) &&
+        !tabs?.has(a.orcaSessionId) && !(current && tabs?.has(current))
+    }
+    if (due) {
+      incomplete = false
+      const agents = await list<Agent>(rpc('agent.list', {}), 'agents', () => { incomplete = true })
+      rows = agents.filter(a =>
+        a.kind === 'chat' && (!a.hostId || a.hostId === 'local') && missing(a)
+      ).map(({ worktreeId, paneKey, orcaSessionId, kind, title, agent, state, updatedAt }) =>
+        ({ worktreeId, paneKey, orcaSessionId, kind, title, agent, state, updatedAt }))
+      next = now() + 60_000
+    }
+    if (incomplete) warn()
+    if (!due) rows = rows.filter(missing)
+    return rows
+  }
+}
+
+export async function localInventory(
+  rpc: OrcaCall = callOrca,
+  supplement?: ReturnType<typeof createAgentSupplement>
+): Promise<Inventory> {
   const warnings = new Set<string>()
   let partial = false
   const missing =
@@ -153,22 +197,23 @@ export async function localInventory(rpc: OrcaCall = callOrca): Promise<Inventor
       if (counts) partial = true
     }
   const listing = rpc('bots.list', {})
-  // In Orca 1.4.326 agent.list flattens the very same worktree.ps rows. Prefer the
-  // richer single snapshot. Older/incomplete hosts still get the independent read.
+  // Prefer worktree.ps for visible workspaces. Older or incomplete hosts
+  // still get the independent inventory on the same refresh.
   let incomplete = false
   const work = list<Work>(rpc('worktree.ps', { limit: 2000 }), 'worktrees', () => {
     incomplete = true
     missing('工作树状态')()
   })
-  const fallback = work.then((rows) =>
-    !incomplete && rows.length && rows.every((row) => Array.isArray(row.agents))
-      ? []
-      : list<Agent>(rpc('agent.list', {}), 'agents', missing('Agent'))
-  )
+  const frames = list<Tabs>(rpc('session.tabs.listAll', {}), 'snapshots', missing('标签与分屏'))
+  const fallback = work.then(async rows => {
+    if (incomplete || !rows.length || rows.some(row => !Array.isArray(row.agents)))
+      return list<Agent>(rpc('agent.list', {}), 'agents', missing('Agent'))
+    return supplement ? supplement(rpc, rows, await frames, missing('Agent', false)) : []
+  })
   const [worktrees, agents, snapshots, terminals, roster, groups] = await Promise.all([
     work,
     fallback,
-    list<Tabs>(rpc('session.tabs.listAll', {}), 'snapshots', missing('标签与分屏')),
+    frames,
     list<Terminal>(rpc('terminal.list', { limit: 2000 }), 'terminals', missing('终端')),
     list<Roster>(listing, 'bots', missing('本机 Bot', false)),
     list<Group>(rpc('bots.groups.list', {}), 'groups', missing('群聊', false))
@@ -345,7 +390,8 @@ export async function openTarget(
 ) {
   switch (target.kind) {
     case 'workspace':
-      await host.call('workspace.open', { workspaceId: target.workspaceId })
+      if (!(await host.call('workspace.open', { workspaceId: target.workspaceId }))?.opened)
+        throw new Error('Orca 未确认打开工作区。')
       break
     case 'tab': {
       const { worktree, tabId, leafId } = target
@@ -355,9 +401,7 @@ export async function openTarget(
       if (floating && target.sessionId) {
         if (!useThreads)
           return { opened: false as const, notice: 'Floating 原生定位未启用。', askThreads: true as const }
-        const activate = await locateFloatingThread(rpc, cli, target.sessionId, tabId)
-        if (!(await stillAllowed()) || !current()) return { opened: false as const, notice: '' }
-        return activate()
+        return openFloatingThread(rpc, cli, target.sessionId, tabId, current, stillAllowed)
       }
       if (!floating && target.sessionId && target.workspaceId)
         return openProjectChat(
@@ -457,7 +501,8 @@ export async function openTarget(
       })) as { ok: boolean; result?: { tabId?: string } }
       if (!result.ok || !result.result?.tabId) throw new Error('Orca 未能打开群聊标签')
       if (!current()) return { opened: false as const, notice: '' }
-      await host.call('workspace.open', { workspaceId: target.workspace })
+      if (!(await host.call('workspace.open', { workspaceId: target.workspace }))?.opened)
+        throw new Error('Orca 未确认打开工作区。')
       break
     }
   }
@@ -466,6 +511,7 @@ export async function openTarget(
 
 export function sessionService(host: OrcaWorkerApi['host'], allowed: () => Promise<boolean>) {
   const avatars = createAvatarReader(callOrca)
+  const supplement = createAgentSupplement()
   let latestPick = 0
   let switching: string | null = null
   let targets = new Map<string, Target>()
@@ -475,7 +521,7 @@ export function sessionService(host: OrcaWorkerApi['host'], allowed: () => Promi
   let remoteUnavailable = false
   async function load() {
     const next = new Map<string, Target>()
-    const reading = localInventory()
+    const reading = localInventory(callOrca, supplement)
     if (Date.now() - remoteAt >= 30_000) {
       try {
         remote = await otherHosts()
@@ -501,7 +547,8 @@ export function sessionService(host: OrcaWorkerApi['host'], allowed: () => Promi
   return {
     avatar: avatars.read,
     cancelPendingPick: () => {
-      latestPick++
+      const pick = ++latestPick
+      return () => pick === latestPick
     },
     load: () =>
       (pending ??= load().finally(() => {
@@ -513,10 +560,11 @@ export function sessionService(host: OrcaWorkerApi['host'], allowed: () => Promi
       if (target && switching === key) return { opened: false as const, notice: '' }
       const pick = ++latestPick
       if (!target) throw new Error('会话已变更，请刷新后重试')
+      if (!platformFeatures.floatingThreads && (target.kind === 'tab' || target.kind === 'chat') &&
+          target.worktree === FLOATING_WORKSPACE_ID && target.sessionId)
+        return { opened: false as const, notice: '当前平台请从 Orca 原生 Threads 进入浮动对话。' }
       if (target.kind !== 'tab' || target.worktree !== FLOATING_WORKSPACE_ID || !target.sessionId)
         return openTarget(target, host, callOrca, run, false, () => pick === latestPick)
-      if (process.platform !== 'darwin')
-        return { opened: false as const, notice: '当前平台请从 Orca 原生 Threads 进入浮动对话。' }
       if (switching) return { opened: false as const, notice: '正在定位浮动对话。' }
       switching = key
       try {

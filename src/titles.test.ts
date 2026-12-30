@@ -35,6 +35,14 @@ test('CLI agents are tied to a folder by the path in their worktree id, the newe
   ])
 })
 
+test('CLI paths normalize drive letters and separators but keep folder workspace suffixes', () => {
+  const rows = ['d:\\Dev\\App\\', 'D:\\', 'D:\\Dev\\App::workspace:x', '//server\\share/App\\']
+  const agents = rows.map(path => ({ worktreeId: 'r::' + path, title: 'Demo' }))
+  assert.deepEqual(parseCliAgents(JSON.stringify({ result: { agents } })).map(a => a.path), [
+    'D:/Dev/App', 'D:/', 'D:/Dev/App::workspace:x', '//server/share/App'
+  ])
+})
+
 test('unreadable CLI output gives no agents', () => {
   assert.deepEqual(parseCliAgents('not json'), [])
   assert.deepEqual(parseCliAgents('{}'), [])

@@ -9,6 +9,8 @@ export type LauncherChoice = { model?: string; effort?: string; prompt: string; 
 
 export type LauncherOptions = {
   agentLabel: string
+  commandKey: boolean
+  workspaceCatalog: boolean
   initial: { model?: string; effort?: string }
   load: (refresh: boolean) => Promise<ModelCatalog>
   /** Hears a background refresh of this agent's models; returns a function that stops listening. */
@@ -38,8 +40,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
   if (text !== undefined) node.textContent = text
   return node
 }
-
-const IS_MAC = navigator.platform.toLowerCase().includes('mac')
 
 function surfaceButton(label: string, glyph: 'chat' | 'squareTerminal', primary: boolean, keys: Node[], onPress: () => void): HTMLButtonElement {
   const button = el('button', `btn${primary ? ' primary' : ''}`)
@@ -107,7 +107,7 @@ export function buildLauncher(options: LauncherOptions): { element: HTMLElement;
     }
     options.onLaunch(choice)
   }
-  const mod = IS_MAC ? '⌘' : 'Ctrl'
+  const mod = options.commandKey ? '⌘' : 'Ctrl'
   const terminalButton = surfaceButton(t('Launch terminal'), 'squareTerminal', false, [document.createTextNode(`${mod} `), icon('enter')], () => launch('terminal'))
   const chatButton = surfaceButton(t('Launch chat'), 'chat', true, [icon('enter')], () => launch('chat'))
   const actions = el('div', 'setup-actions')
@@ -187,7 +187,12 @@ export function buildLauncher(options: LauncherOptions): { element: HTMLElement;
   /** The model the flyout starts on: the last one used, else the agent's default, else the first listed. */
   function pickInitial(models: readonly AgentModel[]): AgentModel | null {
     const saved = options.initial.model
-    if (saved) return models.find((m) => m.id === saved) ?? { id: saved, label: saved, efforts: [] }
+    if (saved) {
+      const match = models.find(m => m.id === saved)
+      if (match) return match
+      if (!options.workspaceCatalog) return { id: saved, label: saved, efforts: [] }
+      effort = undefined
+    }
     return models.find((m) => m.isDefault) ?? models[0] ?? null
   }
 

@@ -3,6 +3,7 @@
 import { readFile, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createConnection } from 'node:net'
+import { windowsDrivePath } from './paths'
 
 const methods = [
   'worktree.ps',
@@ -33,28 +34,52 @@ export function supportsRequest(method: string, params: Record<string, unknown>)
   return command?.type === 'openRoomTab'
 }
 
-type Route = { kind: string; endpoint: string }
+type RuntimeMetadata = {
+  authToken?: string
+  pid?: number
+  runtimeId?: string
+  transports?: { kind: string; endpoint: string }[]
+}
+
+// Match Orca's createRuntimeTransportMetadata (1.4.326) exactly. The profile
+// identifies the runtime. Never hand an arbitrary pipe or network path to net.
+export function localEndpoint(metadata: RuntimeMetadata, platform: string): string | null {
+  const windows = platform === 'win32'
+  if (!Array.isArray(metadata?.transports)) return null
+  const matches = metadata.transports.filter(t => t?.kind === (windows ? 'named-pipe' : 'unix'))
+  const endpoint = matches[0]?.endpoint
+  if (matches.length !== 1 || typeof endpoint !== 'string' || !endpoint) return null
+  if (!windows) return endpoint
+  const { pid, runtimeId } = metadata
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0 || pid > 0xffffffff ||
+      typeof runtimeId !== 'string') return null
+  const suffix = runtimeId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 4)
+  return suffix && endpoint === `\\\\.\\pipe\\orca-${pid}-${suffix}` ? endpoint : null
+}
 
 async function localRoute() {
   const root = process.env.ORCA_USER_DATA_PATH
-  if (!root) throw new Error('Orca profile is unavailable')
-  const metadata = JSON.parse(await readFile(join(root, 'orca-runtime.json'), 'utf8')) as {
-    authToken?: string
-    transports?: Route[]
-  }
-  const wanted = process.getuid ? 'unix' : 'named-pipe'
-  const address = metadata.transports?.find((t) => t.kind === wanted)?.endpoint
-  if (!address || !metadata.authToken) throw new Error('Missing local Orca endpoint')
-  if (wanted === 'unix') {
+  const windows = process.platform === 'win32'
+  if (!root || (windows && !windowsDrivePath(root))) throw new Error('Orca profile is unavailable')
+  const path = join(root, 'orca-runtime.json')
+  if (windows && !(await lstat(path)).isFile()) throw new Error('Unexpected Orca metadata file')
+  const metadata = JSON.parse(await readFile(path, 'utf8')) as RuntimeMetadata
+  const address = localEndpoint(metadata, process.platform)
+  if (!address || typeof metadata.authToken !== 'string' || !metadata.authToken.trim())
+    throw new Error('Missing local Orca endpoint')
+  if (!windows) {
     const info = await lstat(address)
-    if (!info.isSocket() || info.uid !== process.getuid?.()) throw new Error('Unexpected Orca socket')
+    if (!info.isSocket() || !process.getuid || info.uid !== process.getuid()) throw new Error('Unexpected Orca socket')
   }
   return { address, token: metadata.authToken }
 }
 
 export const callOrca: OrcaCall = async (method, params) => {
   if (!supportsRequest(method, params)) throw new Error('Unsupported Workspace Explorer request')
-  const { address, token } = await localRoute()
+  const { address, token } = await localRoute().catch(() => {
+    // A malformed metadata document may put part of the credential in a parse error.
+    throw new Error('Missing local Orca endpoint')
+  })
   const id = crypto.randomUUID()
   const stream = createConnection(address)
   const timeout = setTimeout(() => stream.destroy(new Error('Orca timed out')), 15_000)

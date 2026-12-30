@@ -2,7 +2,7 @@
 // agent in a workspace. Orca wraps this module in a page; there is no build step.
 import { savePreference } from './save-preference'
 import type {} from 'orca/frame'
-import '../protocol'
+import type { PlatformFeatures } from '../protocol'
 import { CHANGED_FILES_NOTE, LAUNCH_FAILURE, THREADS_KEY, REMOTE_ICONS_KEY, isOpenable, isProjectFolder, type GroupNode, type InstalledAgent, type ModelCatalog, type ProjectTree, type SidebarLooks, type TreeNode, type WorkspaceNode } from '../types'
 import { needsAgentText, pruneTitles, recordTitle, type DisplayOptions, type WorkspaceTexts } from './display'
 import { agentLabel, defaultAgents, parseStoredAgents } from './agents'
@@ -253,9 +253,11 @@ const library = new FavoritePanel(scrollEl, () => render(), flash, setFavorites,
   toggle(FAVORITES_SECTION_KEY, state.collapsed.has(FAVORITES_SECTION_KEY))
 })
 const split = new SplitPane(library.element, () => render(), flash)
+let features: PlatformFeatures | undefined
 let nativeThreads = false
 
 function confirmThreads(key?: string): void {
+  if (!features?.floatingThreads) return
   const dialog = threadsConsent(!!key, () => popover.close(), () => {
     popover.close()
     void run(async () => {
@@ -277,7 +279,7 @@ async function openSession(key: string, source?: HTMLElement): Promise<void> {
   try {
     const result = await selection.openSession(id, favorite, () => orca.plugin.request('sessions.open', { key }))
     if (!result.opened) {
-      if (result.askThreads) confirmThreads(key)
+      if (result.askThreads && features?.floatingThreads) confirmThreads(key)
       else if (result.notice) showFooter(notice(result.notice), false)
     }
   } finally {
@@ -285,6 +287,7 @@ async function openSession(key: string, source?: HTMLElement): Promise<void> {
   }
 }
 const sessions = new SessionView(() => render(), (key, source) => void run(() => openSession(key, source)), split, toggleFavoriteKey, setCollapsed, flash, showRowMenu, {
+  available: () => features?.floatingThreads === true,
   enabled: () => nativeThreads,
   toggle: (enabled) => {
     closePopover()
@@ -849,7 +852,7 @@ function showRowMenu(node: WorkspaceNode, x: number, y: number): void {
           }
         }
       : {}),
-    ...(node.linked
+    ...(node.linked || !features?.workspaceDialog
       ? {}
       : {
           onNewWorkspace: () => {
@@ -988,10 +991,10 @@ function showAddMenu(anchor: HTMLElement): void {
       popover.close()
       showWorkspaceMenu(null, x, y, true)
     },
-    onNewWorkspace: () => {
+    onNewWorkspace: features?.workspaceDialog ? () => {
       popover.close()
       void run(() => orca.plugin.request('worktree.new', {}))
-    }
+    } : undefined
   })
   const popover = openRowMenu(null, x, y, menu)
 }
@@ -1323,21 +1326,46 @@ function showWorkspaceMenu(node: WorkspaceNode | null, x: number, y: number, wit
   // A later request replaces an earlier one still reading the saved choice.
   let setupRequest = 0
 
+  const scoped = features?.workspaceCatalogs === true
+  const entries = (agents: readonly InstalledAgent[]) => agents.map(({ id, name }) => ({
+    id, label: name, glyph: () => agentIcon(id, name)
+  }))
+  let agents = scoped ? [] : state.agents
+  let agentRequest = 0
   const menu = buildMainMenu({
     ...(withProject ? { project: { onPress: (anchor: HTMLElement) => openProjects(anchor) } } : {}),
-    agents: state.agents.map((agent) => ({ id: agent.id, label: agent.name, glyph: () => agentIcon(agent.id, agent.name) })),
+    agents: entries(agents),
     onOpen: () => onTarget((workspaceId) => void openWorkspace(workspaceId, isFavoriteCopy(node?.key ?? ''))),
     onTerminal: () => onTarget((workspaceId) => void run(() => orca.plugin.request('terminal.launch', { workspaceId }), t('Opening terminal…'))),
-    onLaunch: (agent) => onTarget((workspaceId) => void loadLast(agent).then((last) => launchAgent(workspaceId, agent, { prompt: '', ...last }))),
+    onLaunch: (agent) => onTarget(workspaceId => {
+      if (scoped) {
+        const choice = workspaceChoices.get(JSON.stringify([workspaceId, agent]))
+        void launchAgent(workspaceId, agent, { prompt: '', ...choice }, false)
+      } else void loadLast(agent).then(last => launchAgent(workspaceId, agent, { prompt: '', ...last }))
+    }),
     onSetup: (agent, anchor) => void openSetup(agent, anchor),
     onHover: (agent) => {
       if (agent === undefined || agent !== openAgent) popover.closeFlyout()
     },
     hoverOpensSetup: () => !popover.flyoutCovers()
   })
-  const popover = openRowMenu(node, x, y, menu.element, () => disposeSetup?.())
+  if (scoped) menu.element.classList.add('loading-agents')
+  const popover = openRowMenu(node, x, y, menu.element, () => {
+    setupRequest++
+    disposeSetup?.()
+  })
   const showTarget = (): void => menu.setProject(target ? { label: target.label, glyph: projectIcon(target.icon, target.color) } : null)
   if (withProject) showTarget()
+  if (scoped && target) void loadWorkspaceAgents(target.workspaceId)
+
+  async function loadWorkspaceAgents(workspaceId: string) {
+    const request = ++agentRequest
+    menu.setAgents(null)
+    const installed = await workspaceAgents(workspaceId)
+    if (request !== agentRequest || !menu.element.isConnected || target?.workspaceId !== workspaceId) return
+    agents = installed ?? []
+    menu.setAgents(installed ? entries(installed) : 'unavailable')
+  }
 
   /** The project list beside the field; picking one retargets the menu. */
   function openProjects(anchor: HTMLElement): void {
@@ -1354,6 +1382,7 @@ function showWorkspaceMenu(node: WorkspaceNode | null, x: number, y: number, wit
       onPick: (id) => {
         target = projects.find((project) => project.workspaceId === id) ?? target
         showTarget()
+        if (scoped && target) void loadWorkspaceAgents(target.workspaceId)
         popover.closeFlyout(true)
       }
     })
@@ -1365,13 +1394,17 @@ function showWorkspaceMenu(node: WorkspaceNode | null, x: number, y: number, wit
     const request = ++setupRequest
     openAgent = agent
     menu.markOpen(agent)
-    const initial = await loadLast(agent)
+    const workspaceId = scoped ? target?.workspaceId : undefined
+    const initial = (workspaceId && workspaceChoices.get(JSON.stringify([workspaceId, agent]))) || await loadLast(agent)
     if (request !== setupRequest) return
     const launcher = buildLauncher({
-      agentLabel: agentName(agent),
+      agentLabel: agents.find(a => a.id === agent)?.name ?? agentName(agent),
+      commandKey: features?.commandKey === true,
+      workspaceCatalog: scoped,
       initial,
-      load: (refresh) => orca.plugin.request('models.get', { agent, refresh }),
+      load: (refresh) => orca.plugin.request('models.get', { agent, refresh, ...(workspaceId ? { workspaceId } : {}) }),
       subscribe: (listener) => {
+        if (workspaceId) return () => {}
         const subscription = orca.plugin.on('models.updated', (catalog: ModelCatalog) => {
           if (catalog.agent === agent) listener(catalog)
         })
@@ -1399,9 +1432,28 @@ function agentName(id: string): string {
   return state.agents.find((agent) => agent.id === id)?.name ?? agentLabel(id)
 }
 
-async function launchAgent(workspaceId: string, agent: string, choice: LauncherChoice): Promise<void> {
+const workspaceChoices = new Map<string, LastChoice>()
+const agentLists = new Map<string, { at: number; result: Promise<InstalledAgent[] | null> }>()
+function workspaceAgents(workspaceId: string) {
+  const entry = agentLists.get(workspaceId)
+  if (entry && Date.now() - entry.at < 30_000) return entry.result
+  const result = orca.plugin.request('agents.installed', { workspaceId }).catch(() => null)
+  // A failed probe must not block a retry or evict a newer request.
+  void result.then(agents => {
+    if (!agents && agentLists.get(workspaceId)?.result === result) agentLists.delete(workspaceId)
+  })
+  if (agentLists.size >= 32) agentLists.delete(agentLists.keys().next().value!)
+  agentLists.set(workspaceId, { at: Date.now(), result })
+  return result
+}
+
+async function launchAgent(workspaceId: string, agent: string, choice: LauncherChoice, remember = true): Promise<void> {
   const remembered: LastChoice = { ...(choice.model ? { model: choice.model } : {}), ...(choice.effort ? { effort: choice.effort } : {}) }
-  savePreference(lastKey(agent), remembered).catch(flash)
+  if (remember && features?.workspaceCatalogs) {
+    if (workspaceChoices.size >= 64) workspaceChoices.delete(workspaceChoices.keys().next().value!)
+    workspaceChoices.set(JSON.stringify([workspaceId, agent]), remembered)
+  }
+  if (remember) savePreference(lastKey(agent), remembered).catch(flash)
   await run(async () => {
     try {
       await orca.plugin.request('agent.launch', { workspaceId, agent, ...choice })
@@ -1910,6 +1962,7 @@ function applySidebar(): void {
 
 /** Orca sends no event when the app theme changes in settings, so the colours are read at start and on each look. */
 async function loadSidebar(): Promise<void> {
+  if (!features?.sidebarTheme) return
   try {
     const seq = ++sidebarSeq
     const fresh = await orca.plugin.request('theme.get')
@@ -1923,9 +1976,10 @@ async function loadSidebar(): Promise<void> {
 }
 
 async function loadAgents(): Promise<void> {
+  if (!features || features.workspaceCatalogs) return
   const seq = ++agentsSeq
   try {
-    const installed = await orca.plugin.request('agents.installed')
+    const installed = await orca.plugin.request('agents.installed', {})
     if (installed && seq === agentsSeq) {
       // Only the launcher reads this list when a menu opens.
       state = { ...state, agents: installed }
@@ -1947,20 +2001,25 @@ async function start(): Promise<void> {
   render()
   toolbar.inert = split.element.inert = true
   void syncPluginFont()
-  void orca.storage.get(THREADS_KEY).then((value) => { nativeThreads = value === true }, flash)
   void sessions.refresh()
   try {
-    const prepared = await orca.plugin.request('preferences.prepare').catch((error) => {
-      flash(error)
-      return null
-    })
-    const [config, tree, sidebar, pluginFont, storedAgents] = await Promise.all([
+    const [prepared, supported] = await Promise.all([
+      orca.plugin.request('preferences.prepare').catch(error => {
+        flash(error)
+        return null
+      }),
+      orca.plugin.request('platform.get').catch(() => undefined)
+    ])
+    features = supported
+    const [config, tree, sidebar, pluginFont, storedAgents, consent] = await Promise.all([
       loadLocalConfig(key => orca.storage.get(key)),
       orca.storage.get(TREE_KEY),
-      orca.storage.get(SIDEBAR_KEY),
+      features?.sidebarTheme ? orca.storage.get(SIDEBAR_KEY) : null,
       readPluginFontCache(),
-      orca.storage.get(INSTALLED_AGENTS_KEY)
+      features?.workspaceCatalogs ? null : orca.storage.get(INSTALLED_AGENTS_KEY),
+      features?.floatingThreads ? orca.storage.get(THREADS_KEY).catch(flash) : false
     ])
+    nativeThreads = consent === true
     restoreConfig(config)
     // Before the cached tree is drawn: a later change of font would reflow every row.
     restorePluginFont(pluginFont)

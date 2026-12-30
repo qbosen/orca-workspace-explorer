@@ -68,6 +68,16 @@ const archive = (dir: string, values: Values) => createBackup(storage(values), a
 const versions = async (dir: string) => (await readdir(dir)).filter((name) => name.startsWith('snapshot-')).sort()
 const read = (dir: string) => readFile(join(dir, 'config.json'), 'utf8')
 
+test('Windows and UNC workspace IDs survive snapshot and restore without path rewriting', async () =>
+  isolated(async dir => {
+    const ids = ['ws:repo::D:\\项目 Files\\Demo::workspace:second', 'ws:r::\\\\wsl$\\Ubuntu\\home\\demo']
+    const settings = { 'favorites:v1': ids, 'manualOrder:v1': { flat: ids, folder: [] } }
+    await archive(dir, { ...settings, 'nativeThreads:v1': true }).save()
+    const restored: Values = {}
+    await archive(dir, restored).prepare()
+    assert.deepEqual(restored, settings)
+  }))
+
 test('manual import previews differences, preserves private choices and rejects stale confirmation', async () =>
   isolated(async home => {
     const dir = join(home, 'workspace-explorer-dev', 'profile')

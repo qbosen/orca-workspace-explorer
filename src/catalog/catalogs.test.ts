@@ -21,6 +21,22 @@ function fakeOrca(stored: Record<string, unknown> = {}) {
 
 const catalog = (fetchedAt: number): ModelCatalog => ({ agent: 'claude', models: [model('old')], fetchedAt, supported: true })
 
+test('workspace catalogs deduplicate by agent and exact workspace without sharing storage or events', async () => {
+  const { orca, posted, stored } = fakeOrca({ 'models-v3:claude': catalog(1000) })
+  const probes: string[] = []
+  const catalogs = createCatalogs(orca, () => 2000, async (agent, id) => {
+    probes.push(agent + '/' + id)
+    return [model(id!)]
+  })
+  await Promise.all(['wsl', 'host', 'wsl'].map(async id => {
+    assert.deepEqual((await catalogs.get('claude', false, id)).models, [model(id)])
+  }))
+  assert.deepEqual((await catalogs.get('claude', false, 'wsl')).models, [model('wsl')])
+  assert.deepEqual(probes, ['claude/wsl', 'claude/host'])
+  assert.deepEqual(posted, [])
+  assert.deepEqual(stored, { 'models-v3:claude': catalog(1000) })
+})
+
 test('a fresh cache answers without a probe', async () => {
   const { orca } = fakeOrca({ 'models-v3:claude': catalog(1000) })
   let probes = 0

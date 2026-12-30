@@ -10,7 +10,7 @@ import {
   tabName, tabPreview, tabRows, type ConversationTab, type TabEntry, type TabLayout
 } from './conversation-tabs'
 
-export type NativeNavigation = { enabled: () => boolean; toggle: (enabled: boolean) => void }
+export type NativeNavigation = { available: () => boolean; enabled: () => boolean; toggle: (enabled: boolean) => void }
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = '') {
   const node = document.createElement(tag)
@@ -274,12 +274,12 @@ export class SessionTabs {
         }
         list.append(row)
       })
-      const native = toggleRow('浮动对话定位', nativeNote, 'open', this.native.enabled(), this.native.toggle)
-      native.querySelector('.options-toggle-main')?.append(element('span', 'options-experimental', t('实验性')))
-      menu.replaceChildren(heading, controls, element('div', 'tab-note', t('拖动页签或换行符调整顺序。空行仅在拖动时显示。')),
-        list, element('div', 'menu-separator'),
-        native,
-        element('div', 'tab-note', t(nativeNote)))
+      menu.replaceChildren(heading, controls, element('div', 'tab-note', t('拖动页签或换行符调整顺序。空行仅在拖动时显示。')), list)
+      if (this.native.available()) {
+        const native = toggleRow('浮动对话定位', nativeNote, 'open', this.native.enabled(), this.native.toggle)
+        native.querySelector('.options-toggle-main')?.append(element('span', 'options-experimental', t('实验性')))
+        menu.append(element('div', 'menu-separator'), native, element('div', 'tab-note', t(nativeNote)))
+      }
       if (index === undefined) return
       const target = list.children[Math.min(index, entries.length - 1)]
       const focus = index < 0 ? add : target.querySelector<HTMLElement>(control + ':enabled') ??

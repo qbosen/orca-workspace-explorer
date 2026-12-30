@@ -5,12 +5,12 @@ How the panel gets Orca's look when the plugin API gives it almost nothing. Move
 ## Theme tokens
 
 - Orca gives frames `--orca-*` CSS variables and a `light` or `dark` class on `<html>`. `orca.on('theme')` fires after both changed. Without a `font-family` the panel renders in a serif font.
-- The left sidebar's colours (`--worktree-sidebar*`, `renderer/src/assets/main.css`) are not among the 22 tokens plugins get (`PANEL_DESIGN_TOKEN_ALLOWLIST`), and no host method reads the theme. The worker's `theme.get` (`src/apptheme.ts`) reads them from the database, see the next section.
+- The left sidebar's colours (`--worktree-sidebar*`, `renderer/src/assets/main.css`) are not among the 22 tokens plugins get (`PANEL_DESIGN_TOKEN_ALLOWLIST`), and no host method reads the theme. On macOS the worker reads them from the default profile database. Other platforms use the panel’s default colors.
 - `--unread`, `--agent-working` and `--agent-question` are not passed either, so `style.ts` hardcodes them (see `Colours copied from Orca`).
 
 ## Sidebar colours: `theme.get` (checked 2026-11-17)
 
-Source: `sqlite3 -readonly` on Orca's `profile-state.db`. Fragile like the font used to be: a private DB and a folder layout.
+On macOS, `theme.get` runs `sqlite3 -readonly` on the local `profile-state.db` to read sidebar colors.
 
 - Keys read: `leftSidebarAppearanceMode`, `leftSidebarTintColor`, `leftSidebarTintOpacity`, `pluginAppThemeLight`, `pluginAppThemeDark`.
 - A slot `plugin:<publisher.id>/<theme id>` is found through `plugins/plugins.lock.json` (`contentHash` is the version folder; the folder can hold older versions with other colours) and that plugin's `orca-plugin.json` (`contributes.themes[].path`).
@@ -58,4 +58,4 @@ The panel uses `var(--orca-font-sans)` (2026-11-18). `--orca-font-mono` exists t
 
 ### Dropped
 
-The earlier workaround, a worker `font.get` reading `appFontFamily` from `profile-state.db` through `sqlite3` (`src/appfont.ts`), was removed 2026-11-18. The sidebar colours still use that DB trick (`theme.get`).
+The earlier workaround, a worker `font.get` reading `appFontFamily` from `profile-state.db` through `sqlite3` (`src/appfont.ts`), was removed 2026-11-18. The sidebar query is separate from font lookup. The worker finds installed fonts under `ORCA_USER_DATA_PATH/plugins` and falls back to the standard macOS installation directory if the host omits the profile path.

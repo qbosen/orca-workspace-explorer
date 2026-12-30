@@ -4,8 +4,18 @@ import type { AgentLaunch, AgentText, FontFace, InstalledAgent, ModelCatalog, Pr
 import type { JsonValue } from 'orca'
 import type { SessionIndex } from './sessions'
 
+export type PlatformFeatures = {
+  workspaceDialog: boolean
+  floatingThreads: boolean
+  sidebarTheme: boolean
+  commandKey: boolean
+  workspaceCatalogs: boolean
+}
+
 declare module 'orca' {
   interface PluginRequests {
+    /** Native integrations supported by the worker OS. No consent or profile information. */
+    'platform.get': { output: PlatformFeatures }
     /** Snapshot this plugin's preferences. No filenames or backup contents cross the frame boundary. */
     'preferences.prepare': { output: { restored: number } }
     'preferences.write': { input: { key: string; value: JsonValue }; output: { ok: true } }
@@ -38,13 +48,13 @@ declare module 'orca' {
      */
     'worktree.new': { input: { workspaceId?: string }; output: { opened: true } }
     /** An agent's models: the cached list at once, or a fresh one with `refresh`. */
-    'models.get': { input: { agent: string; refresh?: boolean }; output: ModelCatalog }
+    'models.get': { input: { agent: string; refresh?: boolean; workspaceId?: string }; output: ModelCatalog }
     /** One face of a plugin's font named `Family (plugin.key)`, and how many there are; null when it cannot be found, `face: null` for a file that cannot be sent. */
     'font.face': { input: { alias: string; index: number }; output: { total: number; face: FontFace | null } | null }
     /** The title and last reply of each workspace's latest agent, by workspace id; a workspace with neither is left out. */
     'agents.text': { input: { includeMessage: boolean }; output: Record<string, AgentText> }
     /** Agents Orca detects on this host (enabled in Settings → Agents), or null when the CLI is missing or fails. */
-    'agents.installed': { output: InstalledAgent[] | null }
+    'agents.installed': { input: { workspaceId?: string }; output: InstalledAgent[] | null }
     /** The left sidebar's colours under the chosen app theme, for both bases. */
     'theme.get': { output: SidebarLooks }
   }

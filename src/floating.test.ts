@@ -165,6 +165,20 @@ test('revoking permission during a Floating lookup prevents the simulated click'
   assert.equal(h.clicks(), 0)
 })
 
+test('revocation stops the next Floating read or click, including checks after the click', async () => {
+  const baseline = harness()
+  await baseline.open()
+  const timeline = baseline.commands
+  assert.ok(timeline.indexOf('click') > 0 && timeline.at(-1) === 'get-app-state')
+  for (let stop = 0; stop <= timeline.length; stop++) {
+    const h = harness()
+    const result = await h.open(async () => h.commands.length < stop)
+    assert.equal(result.opened, false, 'revoked after ' + stop)
+    assert.deepEqual(h.commands, timeline.slice(0, stop))
+    assert.equal(h.clicks(), stop > timeline.indexOf('click') ? 1 : 0)
+  }
+})
+
 test('the synthetic Floating flow requires one activation, a visible panel and the matching host tab', async () => {
   const h = harness()
   const result = await h.open()

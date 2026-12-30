@@ -1,7 +1,7 @@
 // Project icons and badge colours. The plugin host API leaves them out of `project.list`, so they
 // come from `orca project list --json`, whose rows carry `repoIcon` and `badgeColor`.
 import { execFile } from 'node:child_process'
-import { childEnv, findCommand } from './catalog/run'
+import { childEnv, findOrcaCli } from './catalog/run'
 import { assignMarks } from './repo-mark'
 import type { ProjectLook } from './tree'
 import { embeddedIcon, type ProjectIcon } from './types'
@@ -10,7 +10,6 @@ import { downloadIcon, iconUrl } from './remote-icons'
 type LooksLoader = () => Promise<Map<string, ProjectLook>>
 export type LooksCache = ReturnType<typeof createLooksCache>
 
-const APP_CLI = '/Applications/Orca.app/Contents/Resources/bin/orca'
 const TIMEOUT_MS = 15_000
 const MAX_BUFFER = 64 * 1024 * 1024
 
@@ -130,13 +129,13 @@ export function createLooksCache(
 /** Never rejects: without the CLI every project simply keeps Orca's default icon. */
 export async function fetchLooks(allowed: () => Promise<boolean> = async () => false): Promise<Map<string, ProjectLook>> {
   const remote = await allowed()
-  const cli = findCommand(['orca'], [APP_CLI])
+  const cli = findOrcaCli()
   if (!cli) return Promise.resolve(new Map())
   return new Promise((resolve) => {
     execFile(
       cli,
       ['project', 'list', '--json'],
-      { timeout: TIMEOUT_MS, maxBuffer: MAX_BUFFER, env: childEnv() },
+      { timeout: TIMEOUT_MS, maxBuffer: MAX_BUFFER, env: childEnv(), windowsHide: true },
       (error, stdout) => {
         if (error) return resolve(new Map())
         const looks = parseLooks(stdout, remote)

@@ -1,7 +1,8 @@
 // Worker only. All paths are derived from the local Orca profile, never from the panel.
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
+import { windowsDrivePath } from './paths'
 import { lstat, mkdir, open, readdir, realpath, rename, rm } from 'node:fs/promises'
 import type { JsonValue, StorageApi } from 'orca'
 import { pluginBytes } from './plugin-files'
@@ -106,13 +107,19 @@ function valid(key: string, v: JsonValue) {
 }
 
 export async function profileDirectory(homePath = homedir(), profile = process.env.ORCA_USER_DATA_PATH) {
-  if (!profile) throw Error('Profile unavailable')
+  if (!profile || !isAbsolute(profile) || (process.platform === 'win32' && !windowsDrivePath(profile)))
+    throw Error('Profile unavailable')
   const home = await realpath(homePath)
+  if (process.platform === 'win32' && !windowsDrivePath(home)) throw Error('Home unavailable')
   const config = join(home, '.config')
   await mkdir(config, { recursive: true, mode: 0o700 })
-  const root = join(await realpath(config), 'workspace-explorer-dev')
+  const configRoot = await realpath(config)
+  const profileRoot = await realpath(profile)
+  if (process.platform === 'win32' && (!windowsDrivePath(configRoot) || !windowsDrivePath(profileRoot)))
+    throw Error('Local profile required')
+  const root = join(configRoot, 'workspace-explorer-dev')
   await ensurePrivate(root)
-  return join(root, digest(await realpath(profile)).slice(0, 16))
+  return join(root, digest(profileRoot).slice(0, 16))
 }
 
 async function ensurePrivate(dir: string) {

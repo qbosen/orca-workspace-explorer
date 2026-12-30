@@ -1,5 +1,11 @@
 # Launching agents and listing models
 
+## Workspace-specific catalogs on Windows
+
+Orca 1.4.326 supports `--worktree` on both `agent installed` and `agent models`. The Windows panel uses the selected workspace even for a drive path, since Orca can run its agents in WSL. The worker accepts a catalog target only from its workspace list. Opening the menu loads that workspace’s agents, with a 30-second memory cache. Opening setup loads its model catalog, held in worker memory for up to six hours. Both caches have a 32-entry limit. No per-row query runs during tree rendering. If Orca cannot list agents for a Windows workspace, the terminal remains available. Reopen the menu to retry. Failed requests do not populate the cache.
+
+A direct launch reuses the choice made for this agent and workspace in the current panel. Otherwise it uses Orca’s defaults. Setup can preselect the saved model when the workspace lists it. The usual per-agent storage and refresh behavior below applies on macOS and Linux.
+
 ## Agent list (2026-11-19)
 
 - The menu lists the agents returned by `orca agent installed --json` (`src/agents.ts`, `agents.installed` worker request): enabled agents in Settings → Agents, including custom commands, in Orca's order.
@@ -10,7 +16,7 @@
 - Workspace Explorer passes free-text arguments as `--flag=value` so a prompt starting with two dashes stays a value.
 - `src/launch.ts` runs `orca agent launch --agent --worktree --focus --json` with optional `--model`, `--effort`, `--prompt`, `--surface`. The host API `agent.launch` takes only agent and prompt, which is why the CLI is used.
 - `--effort` needs `--model`; the CLI refuses it alone. An empty prompt is left out.
-- Worktree selector: `identity:...` ids as they are, other ids (folders) as `id:<id>`.
+- The `--worktree` selector preserves `identity:` and `folder:` IDs. Other IDs use `id:<id>`.
 - Without `--surface` Orca uses the person's Chat | CLI choice for that agent. The plugin cannot read that setting. A row click and `Enter` in the menu search launch without a surface; the flyout buttons and `Enter` in its fields pass `chat` or `terminal` explicitly. Chat is drawn as the primary button by assumption.
 - Fast mode has no CLI flag, so the flyout has no Fast toggle.
 - `--surface chat` is refused when Orca knows the agent cannot open as a chat (Orca's own picker shows "No chat on this host" for Cursor).
