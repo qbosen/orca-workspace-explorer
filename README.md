@@ -6,6 +6,8 @@ Browse projects and recent conversations in the same Orca sidebar. Both editions
 
 ## Choose an edition
 
+[Compare Community and Dev features on Windows, Linux and macOS](docs/features.md)
+
 | | Community 0.5.17 | Workspace Explorer (Dev) |
 | --- | --- | --- |
 | Best for | Catalog updates and public Orca interfaces | Native Bot data and more precise navigation |

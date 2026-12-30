@@ -6,6 +6,8 @@
 
 ## 如何选择版本
 
+[查看完整功能表，按社区版、Dev、Windows、Linux 和 macOS 对照](docs/features.zh-CN.md)
+
 | | 社区版 0.5.17 | Workspace Explorer (Dev) |
 | --- | --- | --- |
 | 适合谁 | 希望从市场更新，使用公开接口 | 需要原生机器人数据和更精确的定位 |
